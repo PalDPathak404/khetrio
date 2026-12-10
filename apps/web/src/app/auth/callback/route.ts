@@ -41,7 +41,10 @@ export async function GET(request: NextRequest) {
     .maybeSingle();
 
   if (!profile) {
-    return NextResponse.redirect(`${origin}/onboarding`);
+    const onboardingUrl = requestedNext
+      ? `${origin}/onboarding?next=${encodeURIComponent(requestedNext)}`
+      : `${origin}/onboarding`;
+    return NextResponse.redirect(onboardingUrl);
   }
 
   if (profile.role === 'admin') {

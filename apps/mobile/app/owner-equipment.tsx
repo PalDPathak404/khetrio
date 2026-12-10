@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   GUJARAT_LOCATION_PRESETS,
   equipmentCreateSchema,
@@ -24,6 +24,7 @@ import { getSupabaseClient } from '../src/lib/supabase';
 
 export default function OwnerEquipmentScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { configured, user, profile, lang } = useAuth();
   const isOwnerOrAdmin = profile?.role === 'owner' || profile?.role === 'admin';
   const [items, setItems] = useState<Equipment[]>([]);
@@ -146,9 +147,14 @@ export default function OwnerEquipmentScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['bottom']}>
       <Stack.Screen options={{ title: t(lang, 'ownerEquipmentTitle') }} />
-      <ScrollView contentContainerStyle={styles.container}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.container,
+          { paddingBottom: Math.max(insets.bottom, 24) + 24 },
+        ]}
+      >
         {!configured ? (
           <View style={styles.warningCard}>
             <Text style={styles.warningTitle}>{t(lang, 'supabaseNotConfiguredTitle')}</Text>

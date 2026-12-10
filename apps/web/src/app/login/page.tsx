@@ -3,7 +3,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { KeyRound, Mail, Phone, ShieldCheck, UserPlus } from 'lucide-react';
-import { t, type PreferredLanguage } from '@khetrio/shared';
+import {
+  COUNTRY_DIAL_CODES,
+  DEFAULT_DIAL_CODE,
+  combineE164Phone,
+  t,
+  type PreferredLanguage,
+} from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
 import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
@@ -62,6 +68,7 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [phoneDialCode, setPhoneDialCode] = useState(DEFAULT_DIAL_CODE);
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
@@ -112,7 +119,7 @@ export default function LoginPage() {
       .maybeSingle();
 
     if (!profile) {
-      router.push('/onboarding');
+      router.push(nextPath ? `/onboarding?next=${encodeURIComponent(nextPath)}` : '/onboarding');
     } else if (nextPath) {
       router.push(nextPath);
     } else if (profile.role === 'admin') {
@@ -188,7 +195,10 @@ export default function LoginPage() {
 
     setBusy(true);
     const callbackUrl = new URL('/auth/callback', window.location.origin);
-    callbackUrl.searchParams.set('next', '/onboarding');
+    callbackUrl.searchParams.set(
+      'next',
+      nextPath ? `/onboarding?next=${encodeURIComponent(nextPath)}` : '/onboarding'
+    );
 
     const { data, error: signUpError } = await supabase.auth.signUp({
       email: email.trim(),
@@ -210,7 +220,7 @@ export default function LoginPage() {
     }
 
     if (data.session) {
-      router.push('/onboarding');
+      router.push(nextPath ? `/onboarding?next=${encodeURIComponent(nextPath)}` : '/onboarding');
       router.refresh();
       return;
     }
@@ -232,7 +242,13 @@ export default function LoginPage() {
     setError(null);
     setNotice(null);
 
-    const { error: otpError } = await supabase.auth.signInWithOtp({ phone: phone.trim() });
+    const fullPhone = combineE164Phone(phoneDialCode, phone);
+    if (!/^\+[1-9][0-9]{7,14}$/.test(fullPhone)) {
+      setBusy(false);
+      setError('Please enter a valid mobile number.');
+      return;
+    }
+    const { error: otpError } = await supabase.auth.signInWithOtp({ phone: fullPhone });
     setBusy(false);
 
     if (otpError) {
@@ -250,8 +266,9 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
 
+    const fullPhone = combineE164Phone(phoneDialCode, phone);
     const { error: verifyError } = await supabase.auth.verifyOtp({
-      phone: phone.trim(),
+      phone: fullPhone,
       token: otp.trim(),
       type: 'sms',
     });
@@ -594,16 +611,32 @@ export default function LoginPage() {
                         <label htmlFor="phone-input" className="block text-base font-medium">
                           {t(lang, 'phoneLabel')}
                         </label>
-                        <input
-                          id="phone-input"
-                          type="tel"
-                          required
-                          value={phone}
-                          onChange={(e) => setPhone(e.target.value)}
-                          placeholder={t(lang, 'phonePlaceholder')}
-                          className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
-                          style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
-                        />
+                        <div className="mt-1 flex gap-2">
+                          <select
+                            aria-label={t(lang, 'selectCountryCode')}
+                            value={phoneDialCode}
+                            onChange={(e) => setPhoneDialCode(e.target.value)}
+                            className="min-h-[44px] w-[124px] shrink-0 rounded-lg border px-2.5 py-2 text-sm font-semibold tabular-nums"
+                            style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                          >
+                            {COUNTRY_DIAL_CODES.map((c) => (
+                              <option key={c.code} value={c.code}>
+                                {c.flag} {c.code}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            id="phone-input"
+                            type="tel"
+                            inputMode="numeric"
+                            required
+                            value={phone}
+                            onChange={(e) => setPhone(e.target.value.replace(/[^\d\s]/g, ''))}
+                            placeholder={t(lang, 'phonePlaceholder')}
+                            className="min-h-[44px] flex-1 min-w-0 rounded-lg border px-3 py-2 text-base tabular-nums"
+                            style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                          />
+                        </div>
                       </div>
                       <button
                         type="submit"

@@ -126,6 +126,8 @@ export default function ExplorePage() {
   const [category, setCategory] = useState<EquipmentCategory | 'all'>('all');
   const [sortMode, setSortMode] = useState<SortMode>('nearest');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [gpsBusy, setGpsBusy] = useState(false);
   const [items, setItems] = useState<EquipmentListingItem[]>([]);
   const [liveReviews, setLiveReviews] = useState<Array<{ reviewee_id: string; rating: number }>>([]);
   const [liveBookings, setLiveBookings] = useState<Array<{ owner_id: string; status: BookingStatus }>>([]);
@@ -158,18 +160,50 @@ export default function ExplorePage() {
     const params = new URLSearchParams(window.location.search);
     const requestedPreset = params.get('preset');
     const requestedWork = params.get('work') ?? params.get('operation');
+    const requestedView = params.get('view');
     if (requestedPreset && GUJARAT_LOCATION_PRESETS.some((preset) => preset.id === requestedPreset)) {
       setPresetId(requestedPreset);
     }
     if (requestedWork && FARMWORK_OPERATIONS.some((item) => item.id === requestedWork)) {
       setOperation(requestedWork as FarmWorkOperation);
     }
+    if (requestedView === 'map' || requestedView === 'radar') {
+      setViewMode('radar');
+    }
   }, []);
 
-  const selectedPreset = useMemo(
-    () => GUJARAT_LOCATION_PRESETS.find((p) => p.id === presetId) ?? GUJARAT_LOCATION_PRESETS[0]!,
-    [presetId]
-  );
+  const selectedPreset = useMemo(() => {
+    const base = GUJARAT_LOCATION_PRESETS.find((p) => p.id === presetId) ?? GUJARAT_LOCATION_PRESETS[0]!;
+    if (!gpsCoords) return base;
+    return {
+      ...base,
+      id: 'gps',
+      village: 'My GPS',
+      taluka: `${gpsCoords.lat.toFixed(3)}, ${gpsCoords.lng.toFixed(3)}`,
+      lat: gpsCoords.lat,
+      lng: gpsCoords.lng,
+    };
+  }, [presetId, gpsCoords]);
+
+  const handleUseGps = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setError('GPS location is not supported in this browser.');
+      return;
+    }
+    setGpsBusy(true);
+    setError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGpsCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setGpsBusy(false);
+      },
+      () => {
+        setError('Unable to read GPS location. Allow location access or choose a village preset.');
+        setGpsBusy(false);
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
 
   const requestedTimeRange = useMemo(
     () => buildIndiaTimeRange(dateStr, startTime, endTime),
@@ -364,7 +398,10 @@ export default function ExplorePage() {
         onApply={({ operation: op, category: cat, locationPresetId }) => {
           if (op) setOperation(op);
           if (cat) setCategory(cat);
-          if (locationPresetId) setPresetId(locationPresetId);
+          if (locationPresetId) {
+            setGpsCoords(null);
+            setPresetId(locationPresetId);
+          }
         }}
       />
 
@@ -378,7 +415,10 @@ export default function ExplorePage() {
             <span className="text-sm font-semibold">{t(lang, 'locationPresetLabel')}</span>
             <select
               value={presetId}
-              onChange={(e) => setPresetId(e.target.value)}
+              onChange={(e) => {
+                setGpsCoords(null);
+                setPresetId(e.target.value);
+              }}
               className="min-h-[44px] w-full rounded-lg border px-3 text-base"
               style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
             >
@@ -557,6 +597,9 @@ export default function ExplorePage() {
           dateStr={dateStr}
           startTime={startTime}
           endTime={endTime}
+          gpsActive={Boolean(gpsCoords)}
+          gpsBusy={gpsBusy}
+          onUseGps={handleUseGps}
         />
       ) : (
         <section className="grid gap-5 md:grid-cols-2">

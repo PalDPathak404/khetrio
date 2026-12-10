@@ -1,8 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Image, StyleSheet, Text, View } from 'react-native';
+import {
+  Animated,
+  Image,
+  Platform,
+  Pressable,
+  StatusBar as RNStatusBar,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { NativeStackHeaderProps } from '@react-navigation/native-stack';
 import { colors } from '@khetrio/ui-tokens';
 import { AuthProvider, useAuth } from '../src/context/AuthContext';
 
@@ -11,6 +23,44 @@ void SplashScreen.preventAutoHideAsync().catch(() => {
 });
 
 const SPLASH_CREST = require('../assets/images/splash-icon.png');
+
+function SafeStackHeader({ navigation, options, back }: NativeStackHeaderProps) {
+  const insets = useSafeAreaInsets();
+  const topPadding = Math.max(
+    insets.top,
+    Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 28) : 0
+  );
+  const title =
+    typeof options.headerTitle === 'string'
+      ? options.headerTitle
+      : typeof options.title === 'string'
+        ? options.title
+        : '';
+
+  return (
+    <View style={[styles.headerShell, { paddingTop: topPadding }]}>
+      <StatusBar style="light" translucent backgroundColor="transparent" />
+      <View style={styles.headerRow}>
+        {back ? (
+          <Pressable
+            onPress={() => navigation.goBack()}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+            hitSlop={10}
+            style={({ pressed }) => [styles.backBtn, pressed && styles.backBtnPressed]}
+          >
+            <Ionicons name="arrow-back" size={22} color={colors.ivory50} />
+          </Pressable>
+        ) : (
+          <View style={styles.backSpacer} />
+        )}
+        <Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="tail">
+          {title}
+        </Text>
+      </View>
+    </View>
+  );
+}
 
 function RootNavigator() {
   const { loading } = useAuth();
@@ -50,12 +100,14 @@ function RootNavigator() {
 
   return (
     <View style={styles.root}>
-      <StatusBar style="dark" backgroundColor={colors.ivory50} />
+      <StatusBar
+        style={showSplashOverlay ? 'light' : 'dark'}
+        translucent
+        backgroundColor="transparent"
+      />
       <Stack
         screenOptions={{
-          headerStyle: { backgroundColor: colors.forest900 },
-          headerTintColor: colors.ivory50,
-          headerTitleStyle: { fontWeight: '700' },
+          header: (props) => <SafeStackHeader {...props} />,
           contentStyle: { backgroundColor: colors.ivory50 },
         }}
       >
@@ -73,7 +125,7 @@ function RootNavigator() {
           pointerEvents="none"
           style={[styles.splashOverlay, { opacity: fadeAnim }]}
         >
-          <StatusBar style="light" backgroundColor="#103927" />
+          <StatusBar style="light" translucent backgroundColor="transparent" />
           <Animated.View style={[styles.splashCenter, { transform: [{ scale: scaleAnim }] }]}>
             <Image source={SPLASH_CREST} style={styles.splashCrest} resizeMode="contain" />
             <Text style={styles.splashWordmark}>Khetrio</Text>
@@ -87,14 +139,49 @@ function RootNavigator() {
 
 export default function RootLayout() {
   return (
-    <AuthProvider>
-      <RootNavigator />
-    </AuthProvider>
+    <SafeAreaProvider>
+      <AuthProvider>
+        <RootNavigator />
+      </AuthProvider>
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.ivory50 },
+  headerShell: {
+    backgroundColor: colors.forest900,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(217, 155, 46, 0.25)',
+  },
+  headerRow: {
+    height: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    gap: 8,
+  },
+  backBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backBtnPressed: {
+    backgroundColor: 'rgba(255,255,255,0.12)',
+  },
+  backSpacer: {
+    width: 10,
+  },
+  headerTitle: {
+    flex: 1,
+    color: colors.ivory50,
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+    paddingRight: 12,
+  },
   splashOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#103927',

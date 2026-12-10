@@ -11,6 +11,7 @@ export * from './voice';
 export * from './owner-dashboard';
 export * from './fair-rate';
 export * from './reliability';
+export * from './phone';
 
 export const KHETRIO_APP_META = {
   name: 'Khetrio',

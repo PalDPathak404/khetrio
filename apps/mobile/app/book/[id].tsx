@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Pressable,
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
+  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
@@ -11,84 +11,119 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  buildIndiaTimeRange,
-  bookingRequestInputSchema,
   calculateAllInPricePaise,
   formatPaiseToInr,
-  getIndiaDateInputValue,
   generateIdempotencyKey,
+  getIndiaDateInputValue,
   t,
   type Equipment,
   type OfflineBookingDraft,
   type PricingUnit,
 } from '@khetrio/shared';
-import { colors, radii, spacing, touchTargets, typography } from '@khetrio/ui-tokens';
+import { colors } from '@khetrio/ui-tokens';
 import { useAuth } from '../../src/context/AuthContext';
 import {
+  fetchPublicEquipmentById,
+  getCachedEquipmentById,
+} from '../../src/lib/equipment-cache';
+import {
+  readMobileOfflineDrafts,
   removeMobileOfflineDraft,
   saveMobileOfflineDraft,
 } from '../../src/lib/offline-drafts';
 import { getSupabaseClient } from '../../src/lib/supabase';
 
-export default function BookEquipmentScreen() {
-  const routeParams = useLocalSearchParams<{ id: string; date?: string | string[]; start?: string | string[]; end?: string | string[] }>();
-  const id = routeParams.id;
-  const dateParam = Array.isArray(routeParams.date) ? routeParams.date[0] : routeParams.date;
-  const startParam = Array.isArray(routeParams.start) ? routeParams.start[0] : routeParams.start;
-  const endParam = Array.isArray(routeParams.end) ? routeParams.end[0] : routeParams.end;
+export default function MobileBookEquipmentScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { lang, user } = useAuth();
+  const { id, resumeDraft } = useLocalSearchParams<{ id: string; resumeDraft?: string }>();
+  const { lang, user, profile } = useAuth();
 
-  const [equipment, setEquipment] = useState<Equipment | null>(null);
-  const [loadingEquipment, setLoadingEquipment] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [dateStr, setDateStr] = useState(dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : getIndiaDateInputValue(1));
-  const [startTime, setStartTime] = useState(startParam && /^\d{2}:\d{2}$/.test(startParam) ? startParam : '08:00');
-  const [endTime, setEndTime] = useState(endParam && /^\d{2}:\d{2}$/.test(endParam) ? endParam : '11:00');
+  const [equipment, setEquipment] = useState<Equipment | null>(() =>
+    id ? getCachedEquipmentById(id) : null
+  );
+  const [loading, setLoading] = useState(() => !(id && getCachedEquipmentById(id)));
   const [pricingUnit, setPricingUnit] = useState<PricingUnit>('hourly');
   const [quantity, setQuantity] = useState('3');
-  const [deliveryRequired, setDeliveryRequired] = useState(true);
-  const [workType, setWorkType] = useState('Cotton stubble rotavation');
-  const [plotVillage, setPlotVillage] = useState('Ribda');
+  const [startDate, setStartDate] = useState(() => getIndiaDateInputValue(1));
+  const [startHour, setStartHour] = useState('08:00');
+  const [durationHours, setDurationHours] = useState('4');
+  const [workType, setWorkType] = useState('Rotavation');
+  const [plotVillage, setPlotVillage] = useState(profile?.village ?? 'Ribda');
   const [farmerNotes, setFarmerNotes] = useState('');
-  const [idempotencyKey] = useState(() => generateIdempotencyKey());
+  const [deliveryRequired, setDeliveryRequired] = useState(true);
+  const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [savedDraft, setSavedDraft] = useState<OfflineBookingDraft | null>(null);
 
   useEffect(() => {
-    const supabase = getSupabaseClient();
+    let active = true;
+    async function load() {
+      if (!id) return;
+      if (!getCachedEquipmentById(id)) setLoading(true);
+      const eq = await fetchPublicEquipmentById(id);
+      if (!active) return;
 
-    if (!supabase || !id) {
-      setEquipment(null);
-      setLoadingEquipment(false);
-      return;
+      if (eq) {
+        setEquipment(eq);
+        if (!eq.hourly_rate_paise) {
+          if (eq.daily_rate_paise) setPricingUnit('daily');
+          else if (eq.per_acre_rate_paise) setPricingUnit('per_acre');
+        }
+      } else {
+        setEquipment(null);
+      }
+
+      if (resumeDraft) {
+        const drafts = await readMobileOfflineDrafts();
+        const match = drafts.find((d) => d.idempotency_key === resumeDraft);
+        if (match && active) {
+          setPricingUnit(match.pricing_unit);
+          setQuantity(String(match.quantity));
+          setWorkType(match.work_type);
+          setPlotVillage(match.plot_village);
+          setFarmerNotes(match.farmer_notes ?? '');
+          setDeliveryRequired(match.delivery_required);
+          setIdempotencyKey(match.idempotency_key);
+          const startDt = new Date(match.start_iso);
+          const endDt = new Date(match.end_iso);
+          if (!Number.isNaN(startDt.getTime())) {
+            setStartDate(startDt.toISOString().slice(0, 10));
+            setStartHour(
+              `${String(startDt.getHours()).padStart(2, '0')}:${String(startDt.getMinutes()).padStart(2, '0')}`
+            );
+            const hrs = Math.max(
+              1,
+              Math.round((endDt.getTime() - startDt.getTime()) / (60 * 60 * 1000))
+            );
+            setDurationHours(String(hrs));
+          }
+          setNotice('Your booking details are restored. Tap below to send your request.');
+        }
+      }
+
+      setLoading(false);
     }
 
-    supabase
-      .from('equipment')
-      .select('*')
-      .eq('id', id)
-      .maybeSingle()
-      .then(({ data, error: fetchError }) => {
-        if (data) {
-          setEquipment(data as Equipment);
-        } else {
-          setEquipment(null);
-        }
-        if (fetchError) setLoadError(fetchError.message);
-        setLoadingEquipment(false);
-      }, (err: unknown) => {
-        setLoadError(err instanceof Error ? err.message : 'Could not load this machine.');
-        setEquipment(null);
-        setLoadingEquipment(false);
-      });
-  }, [id]);
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [id, resumeDraft]);
+
+  useEffect(() => {
+    if (profile?.village && !resumeDraft) {
+      setPlotVillage(profile.village);
+    }
+  }, [profile?.village, resumeDraft]);
+
+  const numericQty = Math.max(0.5, Number(quantity) || 1);
+  const numericDuration = Math.max(1, Number(durationHours) || 3);
 
   const unitRatePaise = useMemo(() => {
     if (!equipment) return 0;
@@ -97,207 +132,222 @@ export default function BookEquipmentScreen() {
     return equipment.per_acre_rate_paise ?? 0;
   }, [equipment, pricingUnit]);
 
-  const availablePricingUnits = useMemo(() => {
-    if (!equipment) return [];
-    return (['hourly', 'daily', 'per_acre'] as const).filter((unit) => {
-      const rate = unit === 'hourly' ? equipment.hourly_rate_paise : unit === 'daily' ? equipment.daily_rate_paise : equipment.per_acre_rate_paise;
-      return rate !== null && rate > 0;
-    });
-  }, [equipment]);
-
-  useEffect(() => {
-    if (availablePricingUnits.length > 0 && !availablePricingUnits.includes(pricingUnit)) {
-      setPricingUnit(availablePricingUnits[0]!);
-    }
-  }, [availablePricingUnits, pricingUnit]);
-
   const breakdown = useMemo(() => {
-    const qty = Number(quantity);
-    if (!equipment || unitRatePaise <= 0 || !Number.isFinite(qty) || qty <= 0) {
+    if (!equipment || unitRatePaise <= 0) return null;
+    try {
+      return calculateAllInPricePaise({
+        pricing_unit: pricingUnit,
+        unit_rate_paise: unitRatePaise,
+        quantity: numericQty,
+        delivery_required: deliveryRequired,
+        delivery_fee_paise: equipment.delivery_fee_paise,
+        operator_included: equipment.operator_included,
+        fuel_included: equipment.fuel_included,
+      });
+    } catch {
       return null;
     }
-    return calculateAllInPricePaise({
-      pricing_unit: pricingUnit,
-      unit_rate_paise: unitRatePaise,
-      quantity: qty,
-      delivery_required: deliveryRequired,
-      delivery_fee_paise: equipment.delivery_fee_paise,
-      operator_included: equipment.operator_included,
-      fuel_included: equipment.fuel_included,
-    });
-  }, [equipment, pricingUnit, unitRatePaise, quantity, deliveryRequired]);
-  const requestedTimeRange = buildIndiaTimeRange(dateStr, startTime, endTime);
+  }, [equipment, pricingUnit, unitRatePaise, numericQty, deliveryRequired]);
 
-  const buildDraft = (): OfflineBookingDraft | null => {
-    if (!equipment || !breakdown || !requestedTimeRange) return null;
+  function buildDraftObject(): OfflineBookingDraft | null {
+    if (!equipment || !breakdown) return null;
+    const startDt = new Date(`${startDate}T${startHour}:00+05:30`);
+    if (Number.isNaN(startDt.getTime())) return null;
+    const startIso = startDt.toISOString();
+    const endIso = new Date(
+      startDt.getTime() + numericDuration * 60 * 60 * 1000
+    ).toISOString();
+
     return {
       idempotency_key: idempotencyKey,
       farmer_id: user?.id ?? null,
       equipment_id: equipment.id,
       equipment_title: equipment.title,
-      start_iso: `${dateStr}T${startTime}:00+05:30`,
-      end_iso: `${dateStr}T${endTime}:00+05:30`,
+      start_iso: startIso,
+      end_iso: endIso,
       pricing_unit: pricingUnit,
-      quantity: Number(quantity),
+      quantity: numericQty,
       delivery_required: deliveryRequired,
-      work_type: workType.trim(),
-      plot_village: plotVillage.trim(),
+      work_type: workType.trim() || 'Field Operation',
+      plot_village: plotVillage.trim() || equipment.village,
       farmer_notes: farmerNotes.trim(),
       estimated_all_in_paise: breakdown.all_in_price_paise,
       status: 'draft_offline',
       created_at: new Date().toISOString(),
     };
-  };
+  }
 
-  const handleSaveOffline = async () => {
+  async function handleSaveOfflineDraft() {
+    const draft = buildDraftObject();
+    if (!draft) {
+      setError(t(lang, 'invalidSearchWindow'));
+      return;
+    }
+    await saveMobileOfflineDraft(draft);
+    setNotice(t(lang, 'offlineDraftBanner'));
+    setIdempotencyKey(generateIdempotencyKey());
+  }
+
+  async function handleSubmit() {
     setError(null);
     setNotice(null);
-    const draft = buildDraft();
+    if (!equipment || !breakdown) return;
+
+    const draft = buildDraftObject();
     if (!draft) {
-      setError(!requestedTimeRange ? t(lang, 'invalidSearchWindow') : 'Select valid quantity and pricing unit.');
+      setError(t(lang, 'invalidSearchWindow'));
       return;
     }
-    try {
+
+    // Guest flow: allow full selection & pricing first, then ask to sign in only at the final step!
+    if (!user) {
       await saveMobileOfflineDraft(draft);
-      setSavedDraft(draft);
-      setNotice(t(lang, 'offlineDraftSaved'));
-    } catch {
-      setError(t(lang, 'offlineDraftStorageError'));
-    }
-  };
-
-  const handleSubmit = async (draftToSend?: OfflineBookingDraft) => {
-    const draft = draftToSend ?? buildDraft();
-    if (!draft) {
-      setError(!requestedTimeRange ? t(lang, 'invalidSearchWindow') : 'Select valid quantity and pricing unit.');
-      return;
-    }
-
-    const parsed = bookingRequestInputSchema.safeParse({
-      equipment_id: draft.equipment_id,
-      idempotency_key: draft.idempotency_key,
-      start_iso: draft.start_iso,
-      end_iso: draft.end_iso,
-      pricing_unit: draft.pricing_unit,
-      quantity: draft.quantity,
-      delivery_required: draft.delivery_required,
-      work_type: draft.work_type,
-      plot_village: draft.plot_village,
-      farmer_notes: draft.farmer_notes || null,
-    });
-
-    if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? 'Invalid booking input');
+      const returnPath = `/book/${equipment.id}?resumeDraft=${encodeURIComponent(draft.idempotency_key)}`;
+      router.push(`/login?next=${encodeURIComponent(returnPath)}` as never);
       return;
     }
 
     const supabase = getSupabaseClient();
     if (!supabase) {
-      try {
-        await saveMobileOfflineDraft(draft);
-        setSavedDraft(draft);
-        setNotice(t(lang, 'offlineDraftSaved'));
-      } catch {
-        setError(t(lang, 'offlineDraftStorageError'));
-      }
-      return;
-    }
-
-    if (!user) {
-      router.push('/login');
+      await saveMobileOfflineDraft(draft);
+      setNotice(t(lang, 'offlineDraftBanner'));
       return;
     }
 
     setBusy(true);
-    setError(null);
-    const { error: rpcError } = await supabase.rpc('create_booking_request', {
-      p_equipment_id: parsed.data.equipment_id,
-      p_idempotency_key: parsed.data.idempotency_key,
-      p_time_range: `[${parsed.data.start_iso},${parsed.data.end_iso})`,
-      p_pricing_unit: parsed.data.pricing_unit,
-      p_quantity: parsed.data.quantity,
-      p_delivery_required: parsed.data.delivery_required,
-      p_work_type: parsed.data.work_type,
-      p_plot_village: parsed.data.plot_village,
-      p_plot_lat: null,
-      p_plot_lng: null,
-      p_farmer_notes: parsed.data.farmer_notes ?? null,
-      p_farmer_id: null,
-    });
-    setBusy(false);
+    try {
+      const { error: rpcErr } = await supabase.rpc('create_booking_request', {
+        p_equipment_id: equipment.id,
+        p_idempotency_key: draft.idempotency_key,
+        p_time_range: `[${draft.start_iso},${draft.end_iso})`,
+        p_pricing_unit: pricingUnit,
+        p_quantity: numericQty,
+        p_delivery_required: deliveryRequired,
+        p_work_type: draft.work_type,
+        p_plot_village: draft.plot_village,
+        p_plot_lat: null,
+        p_plot_lng: null,
+        p_farmer_notes: draft.farmer_notes || null,
+        p_farmer_id: null,
+      });
 
-    if (rpcError) {
-      setError(rpcError.message.includes('EQUIPMENT_BLOCKED_FOR_WINDOW') || rpcError.message.includes('SLOT_ALREADY_BOOKED')
-        ? t(lang, 'unavailableWindowError')
-        : rpcError.message.includes('BOOKING_START_MUST_BE_FUTURE')
-          ? t(lang, 'invalidSearchWindow')
-          : rpcError.message);
-      return;
+      setBusy(false);
+
+      if (rpcErr) {
+        if (
+          rpcErr.message.includes('SLOT_ALREADY_BOOKED') ||
+          rpcErr.message.includes('EQUIPMENT_BLOCKED_FOR_WINDOW') ||
+          rpcErr.code === '23P01'
+        ) {
+          setError(t(lang, 'slotConflictError'));
+          return;
+        }
+        await saveMobileOfflineDraft(draft);
+        setError(`${rpcErr.message} — Saved as DRAFT_OFFLINE.`);
+        return;
+      }
+
+      await removeMobileOfflineDraft(draft.idempotency_key);
+      router.replace('/(tabs)/bookings');
+    } catch {
+      setBusy(false);
+      await saveMobileOfflineDraft(draft);
+      setNotice(t(lang, 'offlineDraftBanner'));
     }
+  }
 
-    await removeMobileOfflineDraft(draft.idempotency_key);
-    router.replace('/bookings');
-  };
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['bottom']}>
+        <Stack.Screen options={{ title: t(lang, 'requestBooking') }} />
+        <ActivityIndicator style={{ marginTop: 48 }} size="large" color={colors.forest700} />
+      </SafeAreaView>
+    );
+  }
+
+  if (!equipment) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['bottom']}>
+        <Stack.Screen options={{ title: t(lang, 'requestBooking') }} />
+        <View style={styles.emptyCard}>
+          <Ionicons name="alert-circle-outline" size={32} color={colors.sage600} />
+          <Text style={styles.emptyText}>{t(lang, 'equipmentNotFound')}</Text>
+          <Pressable
+            onPress={() => router.replace('/(tabs)/explore')}
+            style={styles.backExploreBtn}
+          >
+            <Text style={styles.backExploreBtnText}>{t(lang, 'exploreTitle')}</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const availableUnits: PricingUnit[] = [
+    ...(equipment.hourly_rate_paise ? (['hourly'] as const) : []),
+    ...(equipment.daily_rate_paise ? (['daily'] as const) : []),
+    ...(equipment.per_acre_rate_paise ? (['per_acre'] as const) : []),
+  ];
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <Stack.Screen options={{ title: t(lang, 'bookingRequestTitle') }} />
-      <KeyboardAvoidingView style={styles.screenBody} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        {loadError && <Text style={styles.errorText}>{loadError}</Text>}
-        {notice && <Text accessibilityLiveRegion="polite" style={styles.noticeText}>{notice}</Text>}
-        {savedDraft && (
-          <View style={styles.draftBanner}>
-            <Text style={styles.draftBannerText}>{t(lang, 'offlineDraftBanner')}</Text>
-            <Pressable
-              onPress={() => handleSubmit(savedDraft)}
-              accessibilityRole="button"
-              style={styles.primaryButton}
-            >
-              <Text style={styles.primaryButtonText}>{t(lang, 'syncDraftNow')}</Text>
-            </Pressable>
+    <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Stack.Screen options={{ title: t(lang, 'requestBooking') }} />
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={[
+            styles.scroll,
+            { paddingBottom: Math.max(insets.bottom, 24) + 28 },
+          ]}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.summaryHeader}>
+            <Text style={styles.eqTitle}>{equipment.title}</Text>
+            <Text style={styles.eqMeta}>
+              {equipment.village}, {equipment.taluka}
+            </Text>
           </View>
-        )}
 
-        {loadingEquipment ? (
-          <View style={styles.loadingCard}><View style={styles.skeletonLine} /><View style={styles.skeletonLineShort} /></View>
-        ) : !equipment ? (
-          <Text style={styles.bodyText}>{t(lang, 'equipmentNotFound')}</Text>
-        ) : (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>{equipment.title}</Text>
-            {error && <Text style={styles.errorText}>{error}</Text>}
-
-            {!requestedTimeRange && <Text style={styles.errorText}>{t(lang, 'invalidSearchWindow')}</Text>}
-
-            <Text style={styles.label}>Date (YYYY-MM-DD)</Text>
-              <TextInput value={dateStr} onChangeText={setDateStr} accessibilityLabel={t(lang, 'searchWindowLabel')} style={styles.input} />
-
-            <View style={styles.row}>
-              <View style={styles.flexOne}>
-                <Text style={styles.label}>Start (HH:MM)</Text>
-                <TextInput value={startTime} onChangeText={setStartTime} accessibilityLabel={t(lang, 'searchStartTime')} style={styles.input} />
-              </View>
-              <View style={styles.flexOne}>
-                <Text style={styles.label}>End (HH:MM)</Text>
-                <TextInput value={endTime} onChangeText={setEndTime} accessibilityLabel={t(lang, 'searchEndTime')} style={styles.input} />
-              </View>
+          {!user && (
+            <View style={styles.guestBanner}>
+              <Ionicons name="information-circle-outline" size={18} color={colors.forest700} />
+              <Text style={styles.guestBannerText}>{t(lang, 'guestBookingNote')}</Text>
             </View>
+          )}
 
+          {error && (
+            <View style={styles.errorBox}>
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+          )}
+          {notice && (
+            <View style={styles.noticeBox}>
+              <Text style={styles.noticeText}>{notice}</Text>
+            </View>
+          )}
+
+          <View style={styles.card}>
             <Text style={styles.label}>{t(lang, 'pricingUnitLabel')}</Text>
-            <View style={styles.row}>
-              {availablePricingUnits.map((unit) => {
+            <View style={styles.unitRow}>
+              {availableUnits.map((unit) => {
                 const active = pricingUnit === unit;
-                const rate = unit === 'hourly' ? equipment.hourly_rate_paise : unit === 'daily' ? equipment.daily_rate_paise : equipment.per_acre_rate_paise;
-                const unitLabel = unit === 'hourly' ? t(lang, 'pricingHourly') : unit === 'daily' ? t(lang, 'pricingDaily') : t(lang, 'pricingPerAcre');
+                const label =
+                  unit === 'hourly'
+                    ? t(lang, 'perHour')
+                    : unit === 'daily'
+                      ? t(lang, 'perDay')
+                      : t(lang, 'perAcre');
                 return (
                   <Pressable
                     key={unit}
                     onPress={() => setPricingUnit(unit)}
-                    accessibilityRole="button"
-                    style={[styles.chip, active && styles.chipActive]}
+                    style={[styles.unitBtn, active && styles.unitBtnActive]}
                   >
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>{unitLabel} · {formatPaiseToInr(rate)}</Text>
+                    <Text style={[styles.unitText, active && styles.unitTextActive]}>
+                      {label.replace('/', '')}
+                    </Text>
                   </Pressable>
                 );
               })}
@@ -307,6 +357,25 @@ export default function BookEquipmentScreen() {
             <TextInput
               value={quantity}
               onChangeText={setQuantity}
+              keyboardType="decimal-pad"
+              style={styles.input}
+            />
+
+            <View style={styles.row2}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.label}>Date (YYYY-MM-DD)</Text>
+                <TextInput value={startDate} onChangeText={setStartDate} style={styles.input} />
+              </View>
+              <View style={{ width: 110 }}>
+                <Text style={styles.label}>Start (HH:MM)</Text>
+                <TextInput value={startHour} onChangeText={setStartHour} style={styles.input} />
+              </View>
+            </View>
+
+            <Text style={styles.label}>Slot Duration (Hours)</Text>
+            <TextInput
+              value={durationHours}
+              onChangeText={setDurationHours}
               keyboardType="numeric"
               style={styles.input}
             />
@@ -317,163 +386,213 @@ export default function BookEquipmentScreen() {
             <Text style={styles.label}>{t(lang, 'plotVillageLabel')}</Text>
             <TextInput value={plotVillage} onChangeText={setPlotVillage} style={styles.input} />
 
-            <View style={styles.switchRow}>
-              <Text style={styles.label}>
-                {t(lang, 'deliveryRequiredLabel')} ({formatPaiseToInr(equipment.delivery_fee_paise)})
-              </Text>
-              <Switch value={deliveryRequired} onValueChange={setDeliveryRequired} />
-            </View>
-
             <Text style={styles.label}>{t(lang, 'farmerNotesLabel')}</Text>
-            <TextInput value={farmerNotes} onChangeText={setFarmerNotes} style={styles.input} />
+            <TextInput
+              value={farmerNotes}
+              onChangeText={setFarmerNotes}
+              placeholder="Road access, crop type..."
+              placeholderTextColor={colors.sage600}
+              style={styles.input}
+            />
 
-            {breakdown && (
-              <View style={styles.priceBox}>
-                <Text style={styles.priceTitle}>{t(lang, 'allInPriceTitle')}</Text>
-                <Text style={styles.bodyText}>
-                  {t(lang, 'baseChargeLabel')}: {formatPaiseToInr(breakdown.base_paise)}
-                </Text>
-                <Text style={styles.bodyText}>
-                  {t(lang, 'deliveryFeeLabel')}: {formatPaiseToInr(breakdown.delivery_fee_paise)}
-                </Text>
-                <Text style={styles.totalText}>
-                  {t(lang, 'totalAllInLabel')}: {formatPaiseToInr(breakdown.all_in_price_paise)}
+            <View style={styles.switchRow}>
+              <Text style={styles.label}>{t(lang, 'deliveryRequiredLabel')}</Text>
+              <Switch
+                value={deliveryRequired}
+                onValueChange={setDeliveryRequired}
+                trackColor={{ true: colors.forest700 }}
+              />
+            </View>
+          </View>
+
+          {breakdown && (
+            <View style={styles.priceCard}>
+              <Text style={styles.priceTitle}>{t(lang, 'allInPriceTitle')}</Text>
+              <View style={styles.priceRow}>
+                <Text style={styles.priceLbl}>{t(lang, 'baseChargeLabel')}</Text>
+                <Text style={styles.priceAmt}>{formatPaiseToInr(breakdown.base_paise)}</Text>
+              </View>
+              <View style={styles.priceRow}>
+                <Text style={styles.priceLbl}>{t(lang, 'deliveryFeeLabel')}</Text>
+                <Text style={styles.priceAmt}>
+                  {formatPaiseToInr(breakdown.delivery_fee_paise)}
                 </Text>
               </View>
-            )}
+              <View style={styles.totalRow}>
+                <Text style={styles.totalLbl}>{t(lang, 'totalAllInLabel')}</Text>
+                <Text style={styles.totalAmt}>
+                  {formatPaiseToInr(breakdown.all_in_price_paise)}
+                </Text>
+              </View>
+              <Text style={styles.privacy}>{t(lang, 'contactLockedNotice')}</Text>
+            </View>
+          )}
 
-            <Pressable
-              onPress={handleSaveOffline}
-              accessibilityRole="button"
-              style={styles.secondaryButton}
-            >
-              <Text style={styles.secondaryButtonText}>{t(lang, 'saveOfflineDraft')}</Text>
+          <Pressable onPress={handleSubmit} disabled={busy} style={styles.primaryBtn}>
+            {busy ? (
+              <ActivityIndicator color={colors.ivory50} />
+            ) : (
+              <Text style={styles.primaryBtnText}>
+                {user
+                  ? t(lang, 'submitBookingRequest')
+                  : t(lang, 'signInToCompleteBooking')}
+              </Text>
+            )}
+          </Pressable>
+
+          {user && (
+            <Pressable onPress={handleSaveOfflineDraft} style={styles.secondaryBtn}>
+              <Text style={styles.secondaryBtnText}>{t(lang, 'saveOfflineDraft')}</Text>
             </Pressable>
-          </View>
-        )}
-      </ScrollView>
-      {equipment && <View style={[styles.stickyFooter, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>
-        <View style={styles.stickyPrice}>
-          <Text style={styles.stickyPriceLabel}>{t(lang, 'totalAllInLabel')}</Text>
-          <Text style={styles.stickyPriceValue}>{breakdown ? formatPaiseToInr(breakdown.all_in_price_paise) : '—'}</Text>
-        </View>
-        <Pressable disabled={busy || !requestedTimeRange || !breakdown} onPress={() => handleSubmit()} accessibilityRole="button" style={[styles.primaryButton, styles.stickySubmit, (busy || !requestedTimeRange || !breakdown) && styles.disabledButton]}>
-          <Text style={styles.primaryButtonText}>{busy ? t(lang, 'sendingRequest') : t(lang, 'submitBookingRequest')}</Text>
-        </Pressable>
-      </View>}
+          )}
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: colors.ivory50 },
-  screenBody: { flex: 1 },
-  container: { padding: spacing.lg, paddingBottom: 144, gap: spacing.md },
-  demoBanner: { backgroundColor: colors.statusWarningBg, borderColor: colors.gold500, borderWidth: 1, borderRadius: radii.md, padding: spacing.md },
-  demoBannerText: { color: colors.statusWarning, fontSize: typography.bodyMinPx, fontWeight: '700' },
-  loadingCard: { minHeight: 150, justifyContent: 'center', padding: spacing.lg, gap: spacing.md, borderWidth: 1, borderColor: colors.sage200, backgroundColor: colors.ivory100 },
-  skeletonLine: { width: '65%', height: 18, backgroundColor: colors.sage200, borderRadius: 4 },
-  skeletonLineShort: { width: '40%', height: 14, backgroundColor: colors.sage200, borderRadius: 4 },
-  draftBanner: {
-    backgroundColor: colors.statusWarningBg,
-    borderColor: colors.gold500,
-    borderWidth: 1,
-    borderRadius: radii.lg,
-    padding: spacing.md,
-    gap: spacing.sm,
+  safe: { flex: 1, backgroundColor: colors.ivory50 },
+  scroll: { padding: 16, gap: 14 },
+  summaryHeader: {
+    backgroundColor: colors.forest900,
+    borderRadius: 14,
+    padding: 16,
+    gap: 4,
   },
-  draftBannerText: { color: colors.statusWarning, fontSize: typography.bodyMinPx, fontWeight: '700' },
+  eqTitle: { color: colors.ivory50, fontSize: 19, fontWeight: '800' },
+  eqMeta: { color: colors.sage200, fontSize: 14 },
+  guestBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#EAF3EC',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.sage200,
+    padding: 12,
+  },
+  guestBannerText: {
+    flex: 1,
+    fontSize: 13,
+    color: colors.forest900,
+    fontWeight: '600',
+    lineHeight: 19,
+  },
   card: {
     backgroundColor: colors.ivory100,
+    borderRadius: 14,
+    borderWidth: 1,
     borderColor: colors.sage200,
-    borderWidth: 1,
-    borderRadius: radii.lg,
-    padding: spacing.lg,
-    gap: spacing.sm,
+    padding: 16,
+    gap: 10,
   },
-  cardTitle: { color: colors.ink900, fontSize: typography.cardTitlePx, fontWeight: '700' },
-  label: { color: colors.ink900, fontSize: typography.captionMinPx, fontWeight: '600' },
-  bodyText: { color: colors.ink900, fontSize: typography.bodyMinPx },
-  row: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' },
-  flexOne: { flex: 1, minWidth: 120 },
-  switchRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: spacing.xs,
-  },
-  chip: {
-    minHeight: touchTargets.mobileMinDp,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.sage600,
-    backgroundColor: colors.ivory50,
-    justifyContent: 'center',
-  },
-  chipActive: { backgroundColor: colors.forest700, borderColor: colors.forest700 },
-  chipText: { color: colors.ink900, fontSize: typography.captionMinPx, fontWeight: '600' },
-  chipTextActive: { color: colors.ivory50 },
+  label: { fontSize: 14, fontWeight: '600', color: colors.ink900 },
   input: {
-    minHeight: touchTargets.mobileMinDp,
-    backgroundColor: colors.ivory50,
-    borderColor: colors.sage600,
+    minHeight: 48,
+    borderRadius: 10,
     borderWidth: 1,
-    borderRadius: radii.md,
-    paddingHorizontal: spacing.md,
-    fontSize: typography.bodyMinPx,
+    borderColor: colors.sage600,
+    backgroundColor: colors.ivory50,
+    paddingHorizontal: 12,
+    fontSize: 15,
     color: colors.ink900,
   },
-  priceBox: {
-    backgroundColor: colors.ivory50,
+  row2: { flexDirection: 'row', gap: 10 },
+  unitRow: { flexDirection: 'row', gap: 8 },
+  unitBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 10,
+    borderWidth: 1,
     borderColor: colors.sage200,
-    borderWidth: 1,
-    borderRadius: radii.md,
-    padding: spacing.md,
-    gap: spacing.xs,
-    marginTop: spacing.xs,
-  },
-  priceTitle: { color: colors.ink900, fontSize: typography.bodyMinPx, fontWeight: '700' },
-  totalText: { color: colors.forest900, fontSize: typography.cardTitlePx, fontWeight: '700' },
-  primaryButton: {
-    minHeight: touchTargets.mobileMinDp,
-    backgroundColor: colors.forest700,
-    borderRadius: radii.md,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: spacing.xs,
-  },
-  stickyFooter: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: spacing.lg, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.sage200, backgroundColor: colors.ivory50, gap: spacing.xs },
-  stickyPrice: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  stickyPriceLabel: { color: colors.sage600, fontSize: typography.captionMinPx, fontWeight: '700' },
-  stickyPriceValue: { color: colors.forest900, fontSize: typography.cardTitlePx, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  stickySubmit: { marginTop: 0 },
-  disabledButton: { opacity: 0.55 },
-  primaryButtonText: { color: colors.ivory50, fontSize: typography.bodyMinPx, fontWeight: '700' },
-  secondaryButton: {
-    minHeight: touchTargets.mobileMinDp,
     backgroundColor: colors.ivory50,
-    borderColor: colors.sage600,
-    borderWidth: 1,
-    borderRadius: radii.md,
-    justifyContent: 'center',
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  secondaryButtonText: { color: colors.ink900, fontSize: typography.bodyMinPx, fontWeight: '600' },
-  errorText: {
-    backgroundColor: colors.statusDangerBg,
-    color: colors.statusDanger,
-    padding: spacing.md,
-    borderRadius: radii.md,
-    fontSize: typography.bodyMinPx,
+  unitBtnActive: { backgroundColor: colors.forest700, borderColor: colors.forest700 },
+  unitText: { fontSize: 14, fontWeight: '600', color: colors.forest900 },
+  unitTextActive: { color: colors.ivory50 },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
   },
-  noticeText: {
-    backgroundColor: colors.statusSuccessBg,
-    color: colors.statusSuccess,
-    padding: spacing.md,
-    borderRadius: radii.md,
-    fontSize: typography.bodyMinPx,
+  priceCard: {
+    backgroundColor: colors.ivory100,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: colors.gold500,
+    padding: 16,
+    gap: 8,
   },
+  priceTitle: { fontSize: 16, fontWeight: '800', color: colors.forest900 },
+  priceRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  priceLbl: { fontSize: 14, color: colors.sage600 },
+  priceAmt: { fontSize: 14, fontWeight: '700', color: colors.ink900 },
+  totalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    borderTopWidth: 1,
+    borderTopColor: colors.sage200,
+    paddingTop: 8,
+  },
+  totalLbl: { fontSize: 16, fontWeight: '800', color: colors.forest900 },
+  totalAmt: { fontSize: 20, fontWeight: '800', color: colors.forest900 },
+  privacy: { fontSize: 12, color: colors.sage600 },
+  primaryBtn: {
+    minHeight: 54,
+    borderRadius: 12,
+    backgroundColor: colors.forest700,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryBtnText: { fontSize: 16, fontWeight: '700', color: colors.ivory50 },
+  secondaryBtn: {
+    minHeight: 48,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: colors.gold500,
+    backgroundColor: '#FFF8EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryBtnText: { fontSize: 15, fontWeight: '700', color: colors.ink900 },
+  errorBox: {
+    borderRadius: 10,
+    padding: 12,
+    backgroundColor: '#FDECEC',
+    borderWidth: 1,
+    borderColor: colors.statusDanger,
+  },
+  errorText: { color: colors.statusDanger, fontSize: 14, fontWeight: '600' },
+  noticeBox: {
+    borderRadius: 10,
+    padding: 12,
+    backgroundColor: '#FFF6E6',
+    borderWidth: 1,
+    borderColor: colors.gold500,
+  },
+  noticeText: { color: colors.ink900, fontSize: 14, fontWeight: '600' },
+  emptyCard: {
+    margin: 16,
+    padding: 24,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.sage200,
+    backgroundColor: colors.ivory100,
+    alignItems: 'center',
+    gap: 12,
+  },
+  emptyText: { fontSize: 15, color: colors.sage600, textAlign: 'center', lineHeight: 22 },
+  backExploreBtn: {
+    minHeight: 46,
+    paddingHorizontal: 18,
+    borderRadius: 10,
+    backgroundColor: colors.forest700,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backExploreBtnText: { fontSize: 14, fontWeight: '700', color: colors.ivory50 },
 });
-

@@ -28,6 +28,7 @@ import {
   type AvailabilityBlock,
   type BookingStatus,
   type Equipment,
+  type EquipmentListingItem,
   type PreferredLanguage,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
@@ -80,7 +81,59 @@ export default async function EquipmentDetailPage({
       if (eqData) {
         equipment = eqData as Equipment;
         blocks = (blockData as AvailabilityBlock[]) ?? [];
+      } else {
+        // Safe public fallback for unauthenticated guests (never touches private_contacts)
+        const { data: rpcRows } = await supabase.rpc('search_nearby_equipment', {
+          p_lat: 22.1194,
+          p_lng: 70.7939,
+          p_radius_km: 500,
+          p_category: null,
+          p_requested_range: null,
+        });
+        if (Array.isArray(rpcRows)) {
+          const typedRows = rpcRows as EquipmentListingItem[];
+          const matched = typedRows.find((row) => row.id === id);
+          if (matched) {
+            const nowIso = new Date().toISOString();
+            equipment = {
+              id: matched.id,
+              owner_id: matched.owner_id,
+              category: matched.category,
+              title: matched.title,
+              brand_model: matched.brand_model,
+              horsepower: matched.horsepower,
+              condition: matched.condition,
+              hourly_rate_paise: matched.hourly_rate_paise,
+              daily_rate_paise: matched.daily_rate_paise,
+              per_acre_rate_paise: matched.per_acre_rate_paise,
+              delivery_fee_paise: matched.delivery_fee_paise,
+              operator_included: matched.operator_included,
+              fuel_included: matched.fuel_included,
+              service_radius_km: matched.service_radius_km,
+              village: matched.village,
+              taluka: matched.taluka,
+              district: matched.district,
+              is_active: true,
+              equipment_verified_at: matched.equipment_verified_at,
+              availability_confirmed_at: matched.availability_confirmed_at,
+              created_at: matched.availability_confirmed_at ?? nowIso,
+              updated_at: matched.availability_confirmed_at ?? nowIso,
+            };
+            peerCatalog = typedRows
+              .filter((row) => row.category === matched.category)
+              .map((row) => ({
+                ...equipment!,
+                id: row.id,
+                district: row.district,
+                hourly_rate_paise: row.hourly_rate_paise,
+                daily_rate_paise: row.daily_rate_paise,
+                per_acre_rate_paise: row.per_acre_rate_paise,
+              }));
+          }
+        }
+      }
 
+      if (equipment) {
         const [{ data: peerData }, { data: revData }, { data: bkData }] = await Promise.all([
           supabase
             .from('equipment')
@@ -100,7 +153,9 @@ export default async function EquipmentDetailPage({
             .limit(100),
         ]);
 
-        peerCatalog = (peerData as Equipment[]) ?? [];
+        if (Array.isArray(peerData) && peerData.length > 0) {
+          peerCatalog = peerData as Equipment[];
+        }
         ownerReviews = (revData as Array<{ reviewee_id: string; rating: number }>) ?? [];
         ownerBookings =
           (bkData as Array<{

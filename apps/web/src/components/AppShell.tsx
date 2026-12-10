@@ -312,16 +312,16 @@ export function AppShell({ initialLang, children }: AppShellProps) {
           <div className="flex items-center gap-3 lg:gap-5 min-w-0">
             <Link
               href="/"
-              className="inline-flex items-center gap-2 whitespace-nowrap shrink-0 min-h-[44px]"
+              className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 min-h-[44px]"
               aria-label="Khetrio Home"
             >
-              <span
-                className="inline-grid place-items-center w-9 h-9 rounded-lg font-serif text-xl font-bold shadow-sm"
-                style={{ backgroundColor: colors.gold500, color: colors.ink900 }}
-                aria-hidden="true"
-              >
-                K
-              </span>
+              <img
+                src="/khetrio-logo.png"
+                alt="Khetrio"
+                width={38}
+                height={38}
+                className="w-9 h-9 rounded-lg object-cover shrink-0 shadow-sm ring-1 ring-amber-400/40"
+              />
               <span
                 className="font-serif text-xl font-bold tracking-tight"
                 style={{ color: colors.ivory50 }}

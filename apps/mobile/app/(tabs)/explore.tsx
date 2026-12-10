@@ -44,6 +44,7 @@ import {
   fetchMobileSavedEquipmentIds,
   toggleMobileSavedEquipmentId,
 } from '../../src/lib/saved-equipment';
+import { rememberEquipmentResults } from '../../src/lib/equipment-cache';
 import { getSupabaseClient } from '../../src/lib/supabase';
 
 const WORK_LABEL_KEYS: Record<FarmWorkOperation, TranslationKey> = {
@@ -333,7 +334,9 @@ export default function ExploreTabScreen() {
     });
 
     if (!error && Array.isArray(data)) {
-      setResults(data as EquipmentListingItem[]);
+      const typed = data as EquipmentListingItem[];
+      rememberEquipmentResults(typed);
+      setResults(typed);
       setLoading(false);
       return;
     }
@@ -359,6 +362,7 @@ export default function ExploreTabScreen() {
           };
         })
         .sort((a, b) => a.distance_km - b.distance_km);
+      rememberEquipmentResults(mapped);
       setResults(mapped);
     }
     setLoading(false);

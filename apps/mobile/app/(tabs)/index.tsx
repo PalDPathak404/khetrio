@@ -29,6 +29,7 @@ import {
   haversineDistanceKm,
   resolveEquipmentMapPoint,
 } from '../../src/lib/geo';
+import { rememberEquipmentResults } from '../../src/lib/equipment-cache';
 import { getSupabaseClient } from '../../src/lib/supabase';
 
 const HERO_IMAGE = require('../../assets/images/home-hero.jpg');
@@ -104,7 +105,7 @@ export default function HomeTabScreen() {
 
       if (!mounted) return;
       setActivePass((passRes.data as BookingWithEquipment | null) ?? null);
-      const eqList = ((eqRes.data as EquipmentListingItem[] | null) ?? []).map((eq) => {
+      let eqList = ((eqRes.data as EquipmentListingItem[] | null) ?? []).map((eq) => {
         const pt = resolveEquipmentMapPoint(eq, defaultOrigin);
         return {
           ...eq,
@@ -112,6 +113,22 @@ export default function HomeTabScreen() {
           is_available_for_window: true,
         };
       });
+
+      if (eqList.length === 0) {
+        const { data: rpcRows } = await supabase.rpc('search_nearby_equipment', {
+          p_lat: defaultOrigin.lat,
+          p_lng: defaultOrigin.lng,
+          p_radius_km: 100,
+          p_category: null,
+          p_requested_range: null,
+        });
+        if (!mounted) return;
+        if (Array.isArray(rpcRows)) {
+          eqList = (rpcRows as EquipmentListingItem[]).slice(0, 6);
+        }
+      }
+
+      rememberEquipmentResults(eqList);
       setNearbyItems(eqList);
     };
 

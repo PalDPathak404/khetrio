@@ -8,6 +8,10 @@ import './globals.css';
 export const metadata: Metadata = {
   title: `${KHETRIO_APP_META.name} — ${KHETRIO_APP_META.tagline}`,
   description: 'Village-level farm operations and agricultural machinery coordination network.',
+  icons: {
+    icon: '/khetrio-logo.png',
+    apple: '/khetrio-logo.png',
+  },
 };
 
 export default async function RootLayout({

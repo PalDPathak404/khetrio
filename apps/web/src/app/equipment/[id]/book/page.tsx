@@ -12,6 +12,7 @@ import {
   getIndiaDateInputValue,
   t,
   type Equipment,
+  type EquipmentListingItem,
   type OfflineBookingDraft,
   type PreferredLanguage,
   type PricingUnit,
@@ -19,7 +20,7 @@ import {
 import { colors } from '@khetrio/ui-tokens';
 import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
-import { removeOfflineDraft, saveOfflineDraft } from '@/lib/offline-drafts';
+import { readOfflineDrafts, removeOfflineDraft, saveOfflineDraft } from '@/lib/offline-drafts';
 import { createClient } from '@/lib/supabase/client';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
 
@@ -51,7 +52,7 @@ export default function BookEquipmentPage() {
   const [workType, setWorkType] = useState('');
   const [plotVillage, setPlotVillage] = useState('');
   const [farmerNotes, setFarmerNotes] = useState('');
-  const [idempotencyKey] = useState(() => generateIdempotencyKey());
+  const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -69,9 +70,29 @@ export default function BookEquipmentPage() {
     const requestedDate = search.get('date');
     const requestedStart = search.get('start');
     const requestedEnd = search.get('end');
+    const resumeDraftKey = search.get('resumeDraft');
     if (requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) setDateStr(requestedDate);
     if (requestedStart && /^\d{2}:\d{2}$/.test(requestedStart)) setStartTime(requestedStart);
     if (requestedEnd && /^\d{2}:\d{2}$/.test(requestedEnd)) setEndTime(requestedEnd);
+
+    if (resumeDraftKey) {
+      const matchedDraft = readOfflineDrafts().find((d) => d.idempotency_key === resumeDraftKey);
+      if (matchedDraft) {
+        setIdempotencyKey(matchedDraft.idempotency_key);
+        setPricingUnit(matchedDraft.pricing_unit);
+        setQuantity(String(matchedDraft.quantity));
+        setDeliveryRequired(matchedDraft.delivery_required);
+        setWorkType(matchedDraft.work_type);
+        setPlotVillage(matchedDraft.plot_village);
+        setFarmerNotes(matchedDraft.farmer_notes ?? '');
+        const dateMatch = matchedDraft.start_iso.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
+        const endMatch = matchedDraft.end_iso.match(/T(\d{2}:\d{2})/);
+        if (dateMatch?.[1]) setDateStr(dateMatch[1]);
+        if (dateMatch?.[2]) setStartTime(dateMatch[2]);
+        if (endMatch?.[1]) setEndTime(endMatch[1]);
+        setNotice('Your booking details are restored. Review and click below to send your request.');
+      }
+    }
 
     const supabase = createClient();
     if (!supabase) {
@@ -89,9 +110,53 @@ export default function BookEquipmentPage() {
       if (eqData) {
         const typed = eqData as Equipment;
         setEquipment(typed);
-        setPlotVillage(typed.village);
+        if (!resumeDraftKey) setPlotVillage(typed.village);
+      } else {
+        // Safe public fallback for unauthenticated guests (never touches private_contacts)
+        const { data: rpcRows } = await supabase.rpc('search_nearby_equipment', {
+          p_lat: 22.1194,
+          p_lng: 70.7939,
+          p_radius_km: 500,
+          p_category: null,
+          p_requested_range: null,
+        });
+        if (Array.isArray(rpcRows)) {
+          const matched = (rpcRows as EquipmentListingItem[]).find((row) => row.id === equipmentId);
+          if (matched) {
+            const nowIso = new Date().toISOString();
+            const fallbackEq: Equipment = {
+              id: matched.id,
+              owner_id: matched.owner_id,
+              category: matched.category,
+              title: matched.title,
+              brand_model: matched.brand_model,
+              horsepower: matched.horsepower,
+              condition: matched.condition,
+              hourly_rate_paise: matched.hourly_rate_paise,
+              daily_rate_paise: matched.daily_rate_paise,
+              per_acre_rate_paise: matched.per_acre_rate_paise,
+              delivery_fee_paise: matched.delivery_fee_paise,
+              operator_included: matched.operator_included,
+              fuel_included: matched.fuel_included,
+              service_radius_km: matched.service_radius_km,
+              village: matched.village,
+              taluka: matched.taluka,
+              district: matched.district,
+              is_active: true,
+              equipment_verified_at: matched.equipment_verified_at,
+              availability_confirmed_at: matched.availability_confirmed_at,
+              created_at: matched.availability_confirmed_at ?? nowIso,
+              updated_at: matched.availability_confirmed_at ?? nowIso,
+            };
+            setEquipment(fallbackEq);
+            if (!resumeDraftKey) setPlotVillage(fallbackEq.village);
+          } else if (fetchError) {
+            setLoadError(fetchError.message);
+          }
+        } else if (fetchError) {
+          setLoadError(fetchError.message);
+        }
       }
-      if (fetchError) setLoadError(fetchError.message);
       setLoading(false);
     })();
 
@@ -185,7 +250,13 @@ export default function BookEquipmentPage() {
 
   const submitDraftToServer = async (draft: OfflineBookingDraft) => {
     if (!farmerId) {
-      router.push(`/login?next=${encodeURIComponent(`/equipment/${equipmentId}/book`)}`);
+      try {
+        saveOfflineDraft(draft);
+      } catch {
+        // Ignore storage errors if private mode blocks localStorage
+      }
+      const returnPath = `/equipment/${equipmentId}/book?resumeDraft=${encodeURIComponent(draft.idempotency_key)}`;
+      router.push(`/login?next=${encodeURIComponent(returnPath)}`);
       return;
     }
 
@@ -317,19 +388,17 @@ export default function BookEquipmentPage() {
         )}
 
         {!loading && configured && !farmerId && (
-          <section
-            className="rounded-xl border p-6 space-y-4"
-            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+          <div
+            role="status"
+            className="rounded-xl border px-4 py-3 text-sm sm:text-base font-medium"
+            style={{
+              backgroundColor: '#EAF3EC',
+              borderColor: colors.sage200,
+              color: colors.forest900,
+            }}
           >
-            <p className="text-base font-medium">{t(lang, 'authRequiredNotice')}</p>
-            <Link
-              href={`/login?next=${encodeURIComponent(`/equipment/${equipmentId}/book`)}`}
-              className="min-h-[48px] inline-flex items-center rounded-lg px-5 py-3 text-base font-semibold"
-              style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
-            >
-              {t(lang, 'signIn')}
-            </Link>
-          </section>
+            {t(lang, 'guestBookingNote')}
+          </div>
         )}
 
         {loadError && (
@@ -610,24 +679,30 @@ export default function BookEquipmentPage() {
               <div className="booking-submit-actions">
                 <button
                   type="submit"
-                  disabled={busy || !requestedTimeRange || !farmerId}
+                  disabled={busy || !requestedTimeRange}
                   className="min-h-[48px] flex-1 rounded-lg px-5 py-3 text-base font-semibold disabled:opacity-60"
                   style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
                 >
-                  {busy ? t(lang, 'sendingRequest') : t(lang, 'submitBookingRequest')}
+                  {busy
+                    ? t(lang, 'sendingRequest')
+                    : farmerId
+                      ? t(lang, 'submitBookingRequest')
+                      : t(lang, 'signInToCompleteBooking')}
                 </button>
-                <button
-                  type="button"
-                  onClick={handleSaveDraft}
-                  className="min-h-[48px] rounded-lg border px-4 py-3 text-base font-medium"
-                  style={{
-                    backgroundColor: colors.ivory50,
-                    borderColor: colors.sage600,
-                    color: colors.ink900,
-                  }}
-                >
-                  {t(lang, 'saveOfflineDraft')}
-                </button>
+                {farmerId && (
+                  <button
+                    type="button"
+                    onClick={handleSaveDraft}
+                    className="min-h-[48px] rounded-lg border px-4 py-3 text-base font-medium"
+                    style={{
+                      backgroundColor: colors.ivory50,
+                      borderColor: colors.sage600,
+                      color: colors.ink900,
+                    }}
+                  >
+                    {t(lang, 'saveOfflineDraft')}
+                  </button>
+                )}
               </div>
             </div>
           </form>

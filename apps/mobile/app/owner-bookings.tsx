@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   formatPaiseToInr,
   getBookingStatusTranslationKey,
@@ -23,6 +23,7 @@ import { getSupabaseClient } from '../src/lib/supabase';
 
 export default function OwnerBookingsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { user, profile, configured, lang } = useAuth();
   const [bookings, setBookings] = useState<BookingWithEquipment[]>([]);
   const [contacts, setContacts] = useState<Record<string, PrivateContact>>({});
@@ -115,9 +116,14 @@ export default function OwnerBookingsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['bottom']}>
       <Stack.Screen options={{ title: t(lang, 'ownerBookingsTitle') }} />
-      <ScrollView contentContainerStyle={styles.container}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.container,
+          { paddingBottom: Math.max(insets.bottom, 24) + 24 },
+        ]}
+      >
         {error && <Text style={styles.errorText}>{error}</Text>}
 
         {!configured ? (

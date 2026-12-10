@@ -124,17 +124,18 @@ export default async function DownloadAndroidPage() {
           }}
         >
           <p className="text-sm font-bold" style={{ color: colors.forest900 }}>
-            Khetrio Android Companion
+            Khetrio Android App
           </p>
-          <div
-            className="mx-auto w-32 h-32 rounded-xl border grid place-items-center"
-            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
-          >
-            <Smartphone className="w-14 h-14" style={{ color: colors.forest900 }} aria-hidden="true" />
-          </div>
+          <img
+            src="/khetrio-logo.png"
+            alt="Khetrio Android App Icon"
+            width={112}
+            height={112}
+            className="mx-auto w-28 h-28 rounded-2xl object-cover shadow-md ring-2 ring-amber-400/45"
+          />
           <div className="space-y-0.5 text-xs font-medium" style={{ color: colors.sage600 }}>
             <p className="font-mono">com.paldpathak404.khetrio</p>
-            <p>Android 8.0+ · Direct APK</p>
+            <p>Android 8.0+ · Direct Signed APK</p>
           </div>
         </div>
       </section>

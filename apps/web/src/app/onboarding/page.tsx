@@ -4,7 +4,11 @@ import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
+  COUNTRY_DIAL_CODES,
+  DEFAULT_DIAL_CODE,
+  combineE164Phone,
   profileOnboardingSchema,
+  splitE164Phone,
   t,
   type PreferredLanguage,
 } from '@khetrio/shared';
@@ -22,11 +26,17 @@ function readCookieLang(): PreferredLanguage {
   return normalizeLanguage(match?.split('=')[1]);
 }
 
+function getSafeNextPath(raw: string | null): string | null {
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return null;
+  return raw;
+}
+
 export default function OnboardingPage() {
   const router = useRouter();
   const configured = isSupabaseConfigured();
 
   const [lang, setLang] = useState<PreferredLanguage>('gu');
+  const [nextPath, setNextPath] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
   const [role, setRole] = useState<'farmer' | 'owner'>('farmer');
@@ -35,15 +45,21 @@ export default function OnboardingPage() {
   const [village, setVillage] = useState('');
   const [taluka, setTaluka] = useState('');
   const [district, setDistrict] = useState('Rajkot');
-  const [phoneE164, setPhoneE164] = useState('');
-  const [whatsappE164, setWhatsappE164] = useState('');
+
+  const [phoneDialCode, setPhoneDialCode] = useState(DEFAULT_DIAL_CODE);
+  const [phoneDigits, setPhoneDigits] = useState('');
+  const [sameAsMobile, setSameAsMobile] = useState(true);
+  const [whatsappDialCode, setWhatsappDialCode] = useState(DEFAULT_DIAL_CODE);
+  const [whatsappDigits, setWhatsappDigits] = useState('');
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
 
   useEffect(() => {
     const initialLang = readCookieLang();
     setLang(initialLang);
+    const params = new URLSearchParams(window.location.search);
+    setNextPath(getSafeNextPath(params.get('next')));
 
     const onLang = (ev: Event) => {
       const detail = (ev as CustomEvent<PreferredLanguage>).detail;
@@ -68,9 +84,6 @@ export default function OnboardingPage() {
       }
 
       setUserId(user.id);
-      if (user.phone) {
-        setPhoneE164(user.phone);
-      }
 
       const [{ data: profile }, { data: contact }] = await Promise.all([
         supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
@@ -101,9 +114,25 @@ export default function OnboardingPage() {
         }
       }
 
-      if (contact) {
-        setPhoneE164(contact.phone_e164 ?? '');
-        setWhatsappE164(contact.whatsapp_e164 ?? '');
+      const rawPhone = contact?.phone_e164 ?? user.phone ?? '';
+      const parsedPhone = splitE164Phone(rawPhone);
+      setPhoneDialCode(parsedPhone.dialCode);
+      setPhoneDigits(parsedPhone.nationalNumber);
+
+      const rawWa = contact?.whatsapp_e164 ?? '';
+      if (rawWa) {
+        const parsedWa = splitE164Phone(rawWa);
+        setWhatsappDialCode(parsedWa.dialCode);
+        setWhatsappDigits(parsedWa.nationalNumber);
+        setSameAsMobile(
+          parsedPhone.nationalNumber.length > 0 &&
+            parsedWa.dialCode === parsedPhone.dialCode &&
+            parsedWa.nationalNumber === parsedPhone.nationalNumber
+        );
+      } else {
+        setWhatsappDialCode(parsedPhone.dialCode);
+        setWhatsappDigits(parsedPhone.nationalNumber);
+        setSameAsMobile(true);
       }
 
       setLoading(false);
@@ -112,13 +141,36 @@ export default function OnboardingPage() {
     return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLang);
   }, []);
 
+  const handlePhoneDialChange = (code: string) => {
+    setPhoneDialCode(code);
+    if (sameAsMobile) setWhatsappDialCode(code);
+  };
+
+  const handlePhoneDigitsChange = (raw: string) => {
+    const cleaned = raw.replace(/[^\d\s]/g, '');
+    setPhoneDigits(cleaned);
+    if (sameAsMobile) setWhatsappDigits(cleaned);
+  };
+
+  const handleToggleSameAsMobile = (checked: boolean) => {
+    setSameAsMobile(checked);
+    if (checked) {
+      setWhatsappDialCode(phoneDialCode);
+      setWhatsappDigits(phoneDigits);
+    }
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const supabase = createClient();
     if (!supabase || !userId) return;
 
     setError(null);
-    setSuccess(null);
+
+    const combinedPhone = combineE164Phone(phoneDialCode, phoneDigits);
+    const combinedWhatsapp = sameAsMobile
+      ? combinedPhone || null
+      : combineE164Phone(whatsappDialCode, whatsappDigits) || null;
 
     const parsed = profileOnboardingSchema.safeParse({
       role,
@@ -127,8 +179,8 @@ export default function OnboardingPage() {
       taluka,
       district,
       preferred_language: lang,
-      phone_e164: phoneE164.trim(),
-      whatsapp_e164: whatsappE164.trim() ? whatsappE164.trim() : null,
+      phone_e164: combinedPhone,
+      whatsapp_e164: combinedWhatsapp,
     });
 
     if (!parsed.success) {
@@ -168,9 +220,23 @@ export default function OnboardingPage() {
     }
 
     document.cookie = `${LANGUAGE_COOKIE_NAME}=${parsed.data.preferred_language}; path=/; max-age=31536000; SameSite=Lax`;
-    setSuccess(t(lang, 'profileSaved'));
+
+    // Redirect directly to requested destination or dashboard/home
+    const target =
+      nextPath ??
+      (privilegedRole === 'admin'
+        ? '/admin'
+        : privilegedRole === 'coordinator'
+          ? '/coordinator'
+          : parsed.data.role === 'owner'
+            ? '/owner/equipment'
+            : '/');
+    router.push(target);
     router.refresh();
   };
+
+  const effectiveWaDial = sameAsMobile ? phoneDialCode : whatsappDialCode;
+  const effectiveWaDigits = sameAsMobile ? phoneDigits : whatsappDigits;
 
   return (
     <main
@@ -187,15 +253,24 @@ export default function OnboardingPage() {
           }}
         >
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-semibold">{t(lang, 'onboardingTitle')}</h1>
-              <p className="mt-1 text-base" style={{ color: colors.sage200 }}>
-                {t(lang, 'onboardingSubtitle')}
-              </p>
+            <div className="flex items-center gap-3">
+              <img
+                src="/khetrio-logo.png"
+                alt="Khetrio"
+                width={42}
+                height={42}
+                className="w-10 h-10 rounded-lg object-cover ring-1 ring-amber-400/40"
+              />
+              <div>
+                <h1 className="text-2xl font-semibold">{t(lang, 'onboardingTitle')}</h1>
+                <p className="mt-0.5 text-sm sm:text-base" style={{ color: colors.sage200 }}>
+                  {t(lang, 'onboardingSubtitle')}
+                </p>
+              </div>
             </div>
             <Link
               href="/"
-              className="min-h-[44px] inline-flex items-center rounded-lg border px-3 py-2 text-base font-medium"
+              className="min-h-[44px] inline-flex items-center rounded-lg border px-3 py-2 text-sm font-medium"
               style={{ borderColor: colors.sage600, color: colors.ivory50 }}
             >
               {t(lang, 'backHome')}
@@ -227,7 +302,7 @@ export default function OnboardingPage() {
           >
             <p className="text-base">{t(lang, 'authRequiredNotice')}</p>
             <Link
-              href="/login"
+              href={nextPath ? `/login?next=${encodeURIComponent(nextPath)}` : '/login'}
               className="min-h-[48px] inline-flex items-center justify-center rounded-lg px-5 py-3 text-base font-semibold"
               style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
             >
@@ -247,16 +322,6 @@ export default function OnboardingPage() {
                 style={{ backgroundColor: colors.statusDangerBg, color: colors.statusDanger }}
               >
                 {error}
-              </p>
-            )}
-
-            {success && (
-              <p
-                role="status"
-                className="rounded-lg p-3 text-base font-medium"
-                style={{ backgroundColor: colors.statusSuccessBg, color: colors.statusSuccess }}
-              >
-                {success}
               </p>
             )}
 
@@ -369,35 +434,83 @@ export default function OnboardingPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {/* Mobile Number with Country Code Dropdown */}
+            <div className="space-y-2.5">
               <div>
-                <label htmlFor="phone-e164" className="block text-base font-medium">
+                <label htmlFor="phone-digits" className="block text-base font-medium">
                   {t(lang, 'phoneLabel')}
                 </label>
-                <input
-                  id="phone-e164"
-                  type="tel"
-                  required
-                  value={phoneE164}
-                  onChange={(e) => setPhoneE164(e.target.value)}
-                  placeholder="+91XXXXXXXXXX"
-                  className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
-                  style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
-                />
+                <div className="mt-1 flex gap-2">
+                  <select
+                    aria-label={t(lang, 'selectCountryCode')}
+                    value={phoneDialCode}
+                    onChange={(e) => handlePhoneDialChange(e.target.value)}
+                    className="min-h-[44px] w-[124px] shrink-0 rounded-lg border px-2.5 py-2 text-sm font-semibold tabular-nums"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                  >
+                    {COUNTRY_DIAL_CODES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.flag} {c.code}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    id="phone-digits"
+                    type="tel"
+                    inputMode="numeric"
+                    required
+                    value={phoneDigits}
+                    onChange={(e) => handlePhoneDigitsChange(e.target.value)}
+                    placeholder={t(lang, 'phonePlaceholder')}
+                    className="min-h-[44px] flex-1 min-w-0 rounded-lg border px-3 py-2 text-base tabular-nums"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                  />
+                </div>
               </div>
+
+              <label className="inline-flex items-center gap-2.5 cursor-pointer select-none pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={sameAsMobile}
+                  onChange={(e) => handleToggleSameAsMobile(e.target.checked)}
+                  className="h-5 w-5 rounded accent-emerald-900"
+                />
+                <span className="text-sm sm:text-base font-semibold" style={{ color: colors.forest900 }}>
+                  {t(lang, 'sameAsMobileWhatsapp')}
+                </span>
+              </label>
+
               <div>
-                <label htmlFor="whatsapp-e164" className="block text-base font-medium">
+                <label htmlFor="whatsapp-digits" className="block text-base font-medium">
                   {t(lang, 'whatsappLabel')}
                 </label>
-                <input
-                  id="whatsapp-e164"
-                  type="tel"
-                  value={whatsappE164}
-                  onChange={(e) => setWhatsappE164(e.target.value)}
-                  placeholder="+91XXXXXXXXXX"
-                  className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
-                  style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
-                />
+                <div className="mt-1 flex gap-2">
+                  <select
+                    aria-label={t(lang, 'selectCountryCode')}
+                    value={effectiveWaDial}
+                    disabled={sameAsMobile}
+                    onChange={(e) => setWhatsappDialCode(e.target.value)}
+                    className="min-h-[44px] w-[124px] shrink-0 rounded-lg border px-2.5 py-2 text-sm font-semibold tabular-nums disabled:opacity-65"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                  >
+                    {COUNTRY_DIAL_CODES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.flag} {c.code}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    id="whatsapp-digits"
+                    type="tel"
+                    inputMode="numeric"
+                    disabled={sameAsMobile}
+                    value={effectiveWaDigits}
+                    onChange={(e) => setWhatsappDigits(e.target.value.replace(/[^\d\s]/g, ''))}
+                    placeholder={t(lang, 'phonePlaceholder')}
+                    className="min-h-[44px] flex-1 min-w-0 rounded-lg border px-3 py-2 text-base tabular-nums disabled:opacity-65"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                  />
+                </div>
               </div>
             </div>
 
@@ -426,4 +539,3 @@ export default function OnboardingPage() {
     </main>
   );
 }
-
