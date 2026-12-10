@@ -1,0 +1,17 @@
+{
+  "name": "khetrio",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Village-level farm operations and agricultural machinery coordination network.",
+  "packageManager": "pnpm@11.13.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "pnpm -r --if-present lint",
+    "test": "pnpm -r --if-present test",
+    "clean": "pnpm -r --if-present clean"
+  }
+}
