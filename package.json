@@ -13,5 +13,8 @@
     "lint": "pnpm -r --if-present lint",
     "test": "pnpm -r --if-present test",
     "clean": "pnpm -r --if-present clean"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0"
   }
 }

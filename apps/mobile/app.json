@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "Khetrio",
+    "slug": "khetrio",
+    "version": "0.1.0",
+    "scheme": "khetrio",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "android": {
+      "package": "com.khetrio.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#143326"
+      }
+    },
+    "plugins": ["expo-router"],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
+
