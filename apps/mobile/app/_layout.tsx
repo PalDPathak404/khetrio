@@ -14,7 +14,6 @@ import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { NativeStackHeaderProps } from '@react-navigation/native-stack';
 import { colors } from '@khetrio/ui-tokens';
 import { AuthProvider, useAuth } from '../src/context/AuthContext';
 
@@ -24,7 +23,13 @@ void SplashScreen.preventAutoHideAsync().catch(() => {
 
 const SPLASH_CREST = require('../assets/images/splash-icon.png');
 
-function SafeStackHeader({ navigation, options, back }: NativeStackHeaderProps) {
+interface SafeStackHeaderProps {
+  navigation: { goBack: () => void };
+  options: { headerTitle?: unknown; title?: string };
+  back?: { title?: string } | undefined;
+}
+
+function SafeStackHeader({ navigation, options, back }: SafeStackHeaderProps) {
   const insets = useSafeAreaInsets();
   const topPadding = Math.max(
     insets.top,
