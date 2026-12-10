@@ -6,6 +6,8 @@ import {
   GUJARAT_LOCATION_PRESETS,
   equipmentCreateSchema,
   formatPaiseToInr,
+  rangeBounds,
+  summarizeOwnerEarnings,
   t,
   type BlockReason,
   type Equipment,
@@ -33,6 +35,8 @@ export default function OwnerEquipmentPage() {
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
   const [items, setItems] = useState<Equipment[]>([]);
+  const [ownerBookings, setOwnerBookings] = useState<Array<{ id: string; status: import('@khetrio/shared').BookingStatus; all_in_price_paise: number; time_range: string; completed_at: string | null; equipment_id: string }>>([]);
+  const [availabilityBlocks, setAvailabilityBlocks] = useState<Array<{ id: string; equipment_id: string; time_range: string; reason: BlockReason }>>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -58,21 +62,31 @@ export default function OwnerEquipmentPage() {
   const loadOwnerEquipment = useCallback(async (uid: string) => {
     const supabase = createClient();
     if (!supabase) return;
-    const { data, error: fetchError } = await supabase
-      .from('equipment')
-      .select('*')
-      .eq('owner_id', uid)
-      .order('created_at', { ascending: false });
+    setError(null);
+    const [equipmentResult, bookingResult] = await Promise.all([
+      supabase.from('equipment').select('*').eq('owner_id', uid).order('created_at', { ascending: false }),
+      supabase.from('bookings').select('id,status,all_in_price_paise,time_range,completed_at,equipment_id').eq('owner_id', uid),
+    ]);
 
-    if (fetchError) {
-      setError(fetchError.message);
+    if (equipmentResult.error) {
+      setError(equipmentResult.error.message);
       return;
     }
 
-    const list = (data as Equipment[]) ?? [];
+    const list = (equipmentResult.data as Equipment[]) ?? [];
     setItems(list);
-    if (list.length > 0 && !blockEquipId) {
-      setBlockEquipId(list[0]!.id);
+    if (list.length > 0 && !blockEquipId) setBlockEquipId(list[0]!.id);
+
+    if (bookingResult.error) setError(bookingResult.error.message);
+    else setOwnerBookings((bookingResult.data ?? []) as typeof ownerBookings);
+
+    // Availability blocks are fetched after the equipment list is known.
+    if (list.length > 0) {
+      const result = await supabase.from('availability_blocks').select('id,equipment_id,time_range,reason').in('equipment_id', list.map((item) => item.id));
+      if (result.error) setError(result.error.message);
+      else setAvailabilityBlocks((result.data ?? []) as typeof availabilityBlocks);
+    } else {
+      setAvailabilityBlocks([]);
     }
   }, [blockEquipId]);
 
@@ -286,13 +300,10 @@ export default function OwnerEquipmentPage() {
         ) : (
           <>
             {error && (
-              <p
-                role="alert"
-                className="rounded-xl p-4 text-base font-medium"
-                style={{ backgroundColor: colors.statusDangerBg, color: colors.statusDanger }}
-              >
-                {error}
-              </p>
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl p-4 text-base font-medium" style={{ backgroundColor: colors.statusDangerBg, color: colors.statusDanger }}>
+                <span>{error}</span>
+                <button type="button" onClick={() => userId && void loadOwnerEquipment(userId)} className="min-h-[48px] rounded-lg border px-4 py-2" style={{ borderColor: colors.statusDanger }}>{t(lang, 'retry')}</button>
+              </div>
             )}
             {notice && (
               <p
@@ -303,6 +314,44 @@ export default function OwnerEquipmentPage() {
                 {notice}
               </p>
             )}
+
+            <section aria-labelledby="owner-earnings-heading" className="space-y-4">
+              <h2 id="owner-earnings-heading" className="text-xl font-semibold">{t(lang, 'earningsTitle')}</h2>
+              {(() => {
+                const summary = summarizeOwnerEarnings(items, ownerBookings);
+                const stats = [
+                  [t(lang, 'completedEarnings'), formatPaiseToInr(summary.completedEarningsPaise)],
+                  [t(lang, 'confirmedUpcomingValue'), formatPaiseToInr(summary.confirmedUpcomingValuePaise)],
+                  [t(lang, 'completedJobs'), String(summary.completedJobs)],
+                  [t(lang, 'activeFleet'), String(summary.activeFleetCount)],
+                ];
+                return <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">{stats.map(([label, value]) => <article key={label} className="rounded-xl border p-4" style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}><p className="text-sm font-medium" style={{ color: colors.sage600 }}>{label}</p><p className="mt-1 text-2xl font-semibold">{value}</p></article>)}</div>;
+              })()}
+            </section>
+
+            <section className="space-y-4" aria-labelledby="availability-timeline-heading">
+              <h2 id="availability-timeline-heading" className="text-xl font-semibold">{t(lang, 'availabilityTimeline')} · {t(lang, 'nextSevenDays')}</h2>
+              {items.length === 0 ? <p className="rounded-xl border p-5" style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}>{t(lang, 'noOwnerEquipment')}</p> : null}
+              {items.map((item) => {
+                const days = Array.from({ length: 7 }, (_, offset) => {
+                  const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() + offset);
+                  const end = new Date(start); end.setDate(end.getDate() + 1);
+                  const slots: Array<{ key: string; label: string; kind: 'booked' | 'blocked' }> = [];
+                  for (const booking of ownerBookings) {
+                    if (booking.equipment_id !== item.id || !['accepted', 'in_progress'].includes(booking.status)) continue;
+                    const bounds = rangeBounds(booking.time_range);
+                    if (bounds && bounds.start < end && bounds.end > start) slots.push({ key: booking.id, label: `${t(lang, 'bookedSlot')} · ${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.start)}–${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.end)}`, kind: 'booked' });
+                  }
+                  for (const block of availabilityBlocks) {
+                    if (block.equipment_id !== item.id) continue;
+                    const bounds = rangeBounds(block.time_range);
+                    if (bounds && bounds.start < end && bounds.end > start) slots.push({ key: block.id, label: `${block.reason === 'maintenance' ? t(lang, 'blockedMaintenance') : t(lang, 'blockedPersonalUse')} · ${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.start)}–${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.end)}`, kind: 'blocked' });
+                  }
+                  return { start, slots };
+                });
+                return <article key={item.id} className="rounded-xl border p-5" style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}><h3 className="font-semibold">{item.title}</h3><div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">{days.map(({ start, slots }) => <div key={start.toISOString()} className="min-h-24 rounded-lg border p-3" style={{ backgroundColor: colors.ivory50, borderColor: colors.sage200 }}><p className="font-semibold">{new Intl.DateTimeFormat(lang === 'gu' ? 'gu-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' }).format(start)}</p>{slots.length ? slots.map((slot) => <p key={slot.key} className="mt-2 rounded border-l-4 px-2 py-1 text-sm" style={{ borderColor: slot.kind === 'booked' ? colors.forest700 : colors.gold500, backgroundColor: slot.kind === 'booked' ? colors.sage200 : colors.gold100 }}>{slot.label}</p>) : <p className="mt-2 text-sm" style={{ color: colors.statusSuccess }}>{t(lang, 'openWindow')}</p>}</div>)}</div></article>;
+              })}
+            </section>
 
             <section className="space-y-4">
               {items.map((item) => (

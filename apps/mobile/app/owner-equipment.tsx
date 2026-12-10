@@ -13,6 +13,8 @@ import {
   GUJARAT_LOCATION_PRESETS,
   equipmentCreateSchema,
   formatPaiseToInr,
+  rangeBounds,
+  summarizeOwnerEarnings,
   t,
   type Equipment,
 } from '@khetrio/shared';
@@ -24,6 +26,8 @@ export default function OwnerEquipmentScreen() {
   const router = useRouter();
   const { configured, user, lang } = useAuth();
   const [items, setItems] = useState<Equipment[]>([]);
+  const [ownerBookings, setOwnerBookings] = useState<{ id: string; status: import('@khetrio/shared').BookingStatus; all_in_price_paise: number; time_range: string; completed_at: string | null; equipment_id: string }[]>([]);
+  const [availabilityBlocks, setAvailabilityBlocks] = useState<{ id: string; equipment_id: string; time_range: string; reason: string }[]>([]);
   const [title, setTitle] = useState('');
   const [brandModel, setBrandModel] = useState('');
   const [hourlyRateInr, setHourlyRateInr] = useState('900');
@@ -34,6 +38,7 @@ export default function OwnerEquipmentScreen() {
   const loadList = useCallback(async (uid: string) => {
     const supabase = getSupabaseClient();
     if (!supabase) return;
+    setError(null);
     const { data, error: fetchError } = await supabase
       .from('equipment')
       .select('*')
@@ -44,7 +49,16 @@ export default function OwnerEquipmentScreen() {
       setError(fetchError.message);
       return;
     }
-    setItems((data as Equipment[]) ?? []);
+    const list = (data as Equipment[]) ?? [];
+    setItems(list);
+    const [bookingResult, blockResult] = await Promise.all([
+      supabase.from('bookings').select('id,status,all_in_price_paise,time_range,completed_at,equipment_id').eq('owner_id', uid),
+      list.length ? supabase.from('availability_blocks').select('id,equipment_id,time_range,reason').in('equipment_id', list.map((item) => item.id)) : Promise.resolve({ data: [], error: null }),
+    ]);
+    if (bookingResult.error) setError(bookingResult.error.message);
+    else setOwnerBookings((bookingResult.data ?? []) as typeof ownerBookings);
+    if (blockResult.error) setError(blockResult.error.message);
+    else setAvailabilityBlocks((blockResult.data ?? []) as typeof availabilityBlocks);
   }, []);
 
   useEffect(() => {
@@ -152,8 +166,48 @@ export default function OwnerEquipmentScreen() {
           </View>
         ) : (
           <>
-            {error && <Text style={styles.errorText}>{error}</Text>}
+            {error && <View style={styles.errorBox}><Text style={styles.errorText}>{error}</Text><Pressable onPress={() => user && void loadList(user.id)} accessibilityRole="button" style={styles.retryButton}><Text style={styles.retryButtonText}>{t(lang, 'retry')}</Text></Pressable></View>}
             {notice && <Text style={styles.successText}>{notice}</Text>}
+
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>{t(lang, 'earningsTitle')}</Text>
+              {(() => {
+                const summary = summarizeOwnerEarnings(items, ownerBookings);
+                return <View style={styles.metricGrid}>
+                  {[
+                    [t(lang, 'completedEarnings'), formatPaiseToInr(summary.completedEarningsPaise)],
+                    [t(lang, 'confirmedUpcomingValue'), formatPaiseToInr(summary.confirmedUpcomingValuePaise)],
+                    [t(lang, 'completedJobs'), String(summary.completedJobs)],
+                    [t(lang, 'activeFleet'), String(summary.activeFleetCount)],
+                  ].map(([label, value]) => <View key={label} style={styles.metric}><Text style={styles.metricLabel}>{label}</Text><Text style={styles.metricValue}>{value}</Text></View>)}
+                </View>;
+              })()}
+            </View>
+
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>{t(lang, 'availabilityTimeline')} · {t(lang, 'nextSevenDays')}</Text>
+              {items.length === 0 ? <Text style={styles.bodyText}>{t(lang, 'noOwnerEquipment')}</Text> : items.map((item) => (
+                <View key={`timeline-${item.id}`} style={styles.timelineEquipment}>
+                  <Text style={styles.timelineTitle}>{item.title}</Text>
+                  {Array.from({ length: 7 }, (_, offset) => {
+                    const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() + offset);
+                    const end = new Date(start); end.setDate(end.getDate() + 1);
+                    const slots: { id: string; text: string; blocked: boolean }[] = [];
+                    for (const booking of ownerBookings) {
+                      if (booking.equipment_id !== item.id || !['accepted', 'in_progress'].includes(booking.status)) continue;
+                      const bounds = rangeBounds(booking.time_range);
+                      if (bounds && bounds.start < end && bounds.end > start) slots.push({ id: booking.id, text: `${t(lang, 'bookedSlot')} · ${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.start)}–${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.end)}`, blocked: false });
+                    }
+                    for (const block of availabilityBlocks) {
+                      if (block.equipment_id !== item.id) continue;
+                      const bounds = rangeBounds(block.time_range);
+                      if (bounds && bounds.start < end && bounds.end > start) slots.push({ id: block.id, text: `${block.reason === 'maintenance' ? t(lang, 'blockedMaintenance') : t(lang, 'blockedPersonalUse')} · ${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.start)}–${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.end)}`, blocked: true });
+                    }
+                    return <View key={start.toISOString()} style={styles.timelineDay}><Text style={styles.timelineDate}>{new Intl.DateTimeFormat(lang === 'gu' ? 'gu-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' }).format(start)}</Text>{slots.length ? slots.map((slot) => <Text key={slot.id} style={slot.blocked ? styles.blockedSlot : styles.bookedSlot}>{slot.text}</Text>) : <Text style={styles.openSlot}>{t(lang, 'openWindow')}</Text>}</View>;
+                  })}
+                </View>
+              ))}
+            </View>
 
             {items.map((item) => (
               <View key={item.id} style={styles.card}>
@@ -214,6 +268,20 @@ export default function OwnerEquipmentScreen() {
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.ivory50 },
   container: { padding: spacing.lg, gap: spacing.md },
+  errorBox: { backgroundColor: colors.statusDangerBg, borderRadius: radii.md, padding: spacing.md, gap: spacing.sm },
+  retryButton: { minHeight: touchTargets.mobileMinDp, borderColor: colors.statusDanger, borderWidth: 1, borderRadius: radii.md, justifyContent: 'center', alignItems: 'center' },
+  retryButtonText: { color: colors.statusDanger, fontSize: typography.bodyMinPx, fontWeight: '700' },
+  metricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  metric: { width: '48%', backgroundColor: colors.ivory50, borderRadius: radii.md, padding: spacing.sm, gap: 2 },
+  metricLabel: { color: colors.sage600, fontSize: typography.captionMinPx },
+  metricValue: { color: colors.ink900, fontSize: typography.cardTitlePx, fontWeight: '700' },
+  timelineEquipment: { gap: spacing.xs, borderTopWidth: 1, borderColor: colors.sage200, paddingTop: spacing.sm },
+  timelineTitle: { color: colors.ink900, fontSize: typography.bodyMinPx, fontWeight: '700' },
+  timelineDay: { backgroundColor: colors.ivory50, borderRadius: radii.md, padding: spacing.sm, gap: spacing.xs },
+  timelineDate: { color: colors.ink900, fontSize: typography.bodyMinPx, fontWeight: '600' },
+  bookedSlot: { color: colors.forest900, backgroundColor: colors.sage200, padding: spacing.xs, fontSize: typography.captionMinPx },
+  blockedSlot: { color: colors.statusWarning, backgroundColor: colors.gold100, padding: spacing.xs, fontSize: typography.captionMinPx },
+  openSlot: { color: colors.statusSuccess, fontSize: typography.captionMinPx },
   warningCard: {
     backgroundColor: colors.statusWarningBg,
     borderColor: colors.gold500,

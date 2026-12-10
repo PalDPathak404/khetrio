@@ -97,7 +97,11 @@ export default function LoginPage() {
       setError(signInError.message);
       return;
     }
-    router.push('/onboarding');
+    const { data: { user } } = await supabase.auth.getUser();
+    const { data: profile } = user
+      ? await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle()
+      : { data: null };
+    router.push(profile?.role === 'admin' ? '/admin' : '/onboarding');
     router.refresh();
   };
 
@@ -284,6 +288,18 @@ export default function LoginPage() {
                       }}
                     >
                       {t(lang, 'demoFarmerLabel')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEmail('admin@demo.khetrio.in')}
+                      className="min-h-[44px] rounded-lg border px-3 py-2 text-sm font-medium"
+                      style={{
+                        backgroundColor: colors.gold100,
+                        borderColor: colors.gold500,
+                        color: colors.ink900,
+                      }}
+                    >
+                      {t(lang, 'adminDemoLabel')}
                     </button>
                     <button
                       type="button"
