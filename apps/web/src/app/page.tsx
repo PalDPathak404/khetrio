@@ -147,6 +147,28 @@ export default async function HomePage() {
                   {t(lang, 'exploreTitle')}
                 </Link>
                 <Link
+                  href="/bookings"
+                  className="min-h-[44px] inline-flex items-center rounded-lg border px-4 py-2 text-base font-semibold"
+                  style={{
+                    backgroundColor: colors.ivory50,
+                    borderColor: colors.forest700,
+                    color: colors.ink900,
+                  }}
+                >
+                  {t(lang, 'myBookingsTitle')}
+                </Link>
+                <Link
+                  href="/owner/bookings"
+                  className="min-h-[44px] inline-flex items-center rounded-lg border px-4 py-2 text-base font-semibold"
+                  style={{
+                    backgroundColor: colors.ivory50,
+                    borderColor: colors.forest700,
+                    color: colors.ink900,
+                  }}
+                >
+                  {t(lang, 'ownerBookingsTitle')}
+                </Link>
+                <Link
                   href="/owner/equipment"
                   className="min-h-[44px] inline-flex items-center rounded-lg border px-4 py-2 text-base font-semibold"
                   style={{
@@ -180,6 +202,28 @@ export default async function HomePage() {
                   style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
                 >
                   {t(lang, 'exploreTitle')}
+                </Link>
+                <Link
+                  href="/bookings"
+                  className="min-h-[48px] inline-flex items-center rounded-lg border px-5 py-3 text-base font-semibold"
+                  style={{
+                    backgroundColor: colors.ivory50,
+                    borderColor: colors.forest700,
+                    color: colors.ink900,
+                  }}
+                >
+                  {t(lang, 'myBookingsTitle')}
+                </Link>
+                <Link
+                  href="/owner/bookings"
+                  className="min-h-[48px] inline-flex items-center rounded-lg border px-5 py-3 text-base font-semibold"
+                  style={{
+                    backgroundColor: colors.ivory50,
+                    borderColor: colors.forest700,
+                    color: colors.ink900,
+                  }}
+                >
+                  {t(lang, 'ownerBookingsTitle')}
                 </Link>
                 <Link
                   href="/login"

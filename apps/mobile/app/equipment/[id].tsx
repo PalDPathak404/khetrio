@@ -7,7 +7,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   DEMO_EQUIPMENT_CATALOG,
   formatPaiseToInr,
@@ -22,10 +22,10 @@ import { getSupabaseClient } from '../../src/lib/supabase';
 
 export default function EquipmentDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
   const { lang } = useAuth();
   const [equipment, setEquipment] = useState<Equipment | null>(null);
   const [blocks, setBlocks] = useState<AvailabilityBlock[]>([]);
-  const [bookingNotice, setBookingNotice] = useState(false);
 
   useEffect(() => {
     const supabase = getSupabaseClient();
@@ -131,20 +131,12 @@ export default function EquipmentDetailScreen() {
         </View>
 
         <Pressable
-          onPress={() => setBookingNotice(true)}
+          onPress={() => router.push(`/book/${equipment.id}`)}
           accessibilityRole="button"
           style={styles.primaryButton}
         >
           <Text style={styles.primaryButtonText}>{t(lang, 'requestBooking')}</Text>
         </Pressable>
-
-        {bookingNotice && (
-          <View style={styles.card}>
-            <Text style={styles.bodyText}>
-              Booking request form and accept_booking inbox will be enabled in Task 007.
-            </Text>
-          </View>
-        )}
       </ScrollView>
     </SafeAreaView>
   );

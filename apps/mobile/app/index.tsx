@@ -90,6 +90,20 @@ export default function HomeScreen() {
             <Text style={styles.primaryButtonText}>{t(lang, 'exploreTitle')}</Text>
           </Pressable>
           <Pressable
+            onPress={() => router.push('/bookings')}
+            accessibilityRole="button"
+            style={styles.secondaryButton}
+          >
+            <Text style={styles.secondaryButtonText}>{t(lang, 'myBookingsTitle')}</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => router.push('/owner-bookings')}
+            accessibilityRole="button"
+            style={styles.secondaryButton}
+          >
+            <Text style={styles.secondaryButtonText}>{t(lang, 'ownerBookingsTitle')}</Text>
+          </Pressable>
+          <Pressable
             onPress={() => router.push('/owner-equipment')}
             accessibilityRole="button"
             style={styles.secondaryButton}
