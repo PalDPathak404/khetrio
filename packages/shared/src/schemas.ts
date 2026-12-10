@@ -100,3 +100,16 @@ export const bookingTransitionInputSchema = z.object({
   reason: z.string().trim().max(500).nullable().optional(),
 });
 
+export const reviewCreateSchema = z.object({
+  booking_id: z.string().uuid(),
+  rating: z.number().int().min(1).max(5),
+  comment: z.string().trim().max(500).nullable().optional(),
+});
+
+export const reportCreateSchema = z.object({
+  target_type: z.enum(['booking', 'equipment']),
+  target_id: z.string().uuid(),
+  reason: z.string().trim().min(2).max(100),
+  details: z.string().trim().max(1000).nullable().optional(),
+});
+

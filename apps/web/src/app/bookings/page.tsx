@@ -1,13 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import {
   DEMO_BOOKINGS,
+  findCompatibleClusterOpportunities,
   formatPaiseToInr,
   getBookingStatusTranslationKey,
   getNearbyAlternatives,
   isContactUnlocked,
+  reportCreateSchema,
+  reviewCreateSchema,
   t,
   type BookingStatus,
   type BookingWithEquipment,
@@ -33,13 +36,22 @@ function readCookieLang(): PreferredLanguage {
 export default function FarmerBookingsPage() {
   const configured = isSupabaseConfigured();
   const [lang, setLang] = useState<PreferredLanguage>('gu');
+  const [userId, setUserId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<OfflineBookingDraft[]>([]);
   const [bookings, setBookings] = useState<BookingWithEquipment[]>([]);
   const [unlockedContacts, setUnlockedContacts] = useState<Record<string, PrivateContact>>({});
   const [loading, setLoading] = useState(true);
   const [usingDemoData, setUsingDemoData] = useState(!configured);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Review & Report states
+  const [reviewRating, setReviewRating] = useState<Record<string, number>>({});
+  const [reviewComment, setReviewComment] = useState<Record<string, string>>({});
+  const [reportTargetId, setReportTargetId] = useState<string | null>(null);
+  const [reportReason, setReportReason] = useState('late_arrival');
+  const [reportDetails, setReportDetails] = useState('');
 
   const loadBookings = useCallback(async () => {
     setDrafts(readOfflineDrafts());
@@ -62,6 +74,8 @@ export default function FarmerBookingsPage() {
       setLoading(false);
       return;
     }
+
+    setUserId(user.id);
 
     const { data, error: fetchError } = await supabase
       .from('bookings')
@@ -105,6 +119,11 @@ export default function FarmerBookingsPage() {
     setLang(readCookieLang());
     loadBookings();
   }, [loadBookings]);
+
+  const clusterOpportunities = useMemo(
+    () => findCompatibleClusterOpportunities(bookings),
+    [bookings]
+  );
 
   const handleSyncDraft = async (draft: OfflineBookingDraft) => {
     const supabase = createClient();
@@ -162,6 +181,89 @@ export default function FarmerBookingsPage() {
     await loadBookings();
   };
 
+  const handleReviewSubmit = async (booking: BookingWithEquipment) => {
+    setError(null);
+    setNotice(null);
+    const rating = reviewRating[booking.id] ?? 5;
+    const comment = reviewComment[booking.id]?.trim() || null;
+
+    const parsed = reviewCreateSchema.safeParse({
+      booking_id: booking.id,
+      rating,
+      comment,
+    });
+
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? 'Invalid review');
+      return;
+    }
+
+    const supabase = createClient();
+    if (!supabase || !userId || usingDemoData) {
+      setNotice(`${t(lang, 'reviewSavedNotice')} (Demo Preview)`);
+      return;
+    }
+
+    setBusyId(booking.id);
+    const { error: revError } = await supabase.from('reviews').insert({
+      booking_id: parsed.data.booking_id,
+      reviewer_id: userId,
+      reviewee_id: booking.owner_id,
+      rating: parsed.data.rating,
+      comment: parsed.data.comment ?? null,
+    });
+    setBusyId(null);
+
+    if (revError) {
+      setError(revError.message);
+      return;
+    }
+    setNotice(t(lang, 'reviewSavedNotice'));
+  };
+
+  const handleReportSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!reportTargetId) return;
+    setError(null);
+    setNotice(null);
+
+    const parsed = reportCreateSchema.safeParse({
+      target_type: 'booking',
+      target_id: reportTargetId,
+      reason: reportReason,
+      details: reportDetails.trim() || null,
+    });
+
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? 'Invalid report');
+      return;
+    }
+
+    const supabase = createClient();
+    if (!supabase || !userId || usingDemoData) {
+      setNotice(`${t(lang, 'reportSavedNotice')} (Demo Preview)`);
+      setReportTargetId(null);
+      setReportDetails('');
+      return;
+    }
+
+    const { error: repError } = await supabase.from('reports').insert({
+      booking_id: parsed.data.target_id,
+      reporter_id: userId,
+      reason_code: parsed.data.reason,
+      details: parsed.data.details ?? null,
+    });
+
+    if (repError) {
+      setError(repError.message);
+      return;
+    }
+
+    setNotice(t(lang, 'reportSavedNotice'));
+    setReportTargetId(null);
+    setReportDetails('');
+  };
+
   return (
     <main
       className="min-h-screen px-4 py-8 sm:px-6"
@@ -213,6 +315,20 @@ export default function FarmerBookingsPage() {
           </div>
         )}
 
+        <section
+          className="rounded-xl border p-5 space-y-2"
+          style={{ backgroundColor: colors.gold100, borderColor: colors.gold500 }}
+        >
+          <h2 className="text-base font-semibold">{t(lang, 'khetClusterPreviewTitle')}</h2>
+          <p className="text-sm">{t(lang, 'khetClusterPreviewBody')}</p>
+          {clusterOpportunities.length > 0 && (
+            <p className="text-sm font-semibold">
+              Detected compatible cluster in {clusterOpportunities[0]!.village} (
+              {clusterOpportunities[0]!.bookingCodes.join(', ')}) — individual consent preserved.
+            </p>
+          )}
+        </section>
+
         {error && (
           <p
             role="alert"
@@ -220,6 +336,16 @@ export default function FarmerBookingsPage() {
             style={{ backgroundColor: colors.statusDangerBg, color: colors.statusDanger }}
           >
             {error}
+          </p>
+        )}
+
+        {notice && (
+          <p
+            role="status"
+            className="rounded-xl p-4 text-base font-medium"
+            style={{ backgroundColor: colors.statusSuccessBg, color: colors.statusSuccess }}
+          >
+            {notice}
           </p>
         )}
 
@@ -270,6 +396,52 @@ export default function FarmerBookingsPage() {
           </section>
         )}
 
+        {reportTargetId && (
+          <form
+            onSubmit={handleReportSubmit}
+            className="rounded-xl border p-5 space-y-3"
+            style={{ backgroundColor: colors.ivory100, borderColor: colors.statusDanger }}
+          >
+            <h2 className="text-lg font-semibold">{t(lang, 'reportIssueDrawerTitle')}</h2>
+            <select
+              value={reportReason}
+              onChange={(e) => setReportReason(e.target.value)}
+              className="min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+              style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+            >
+              <option value="late_arrival">Owner / Equipment Late</option>
+              <option value="equipment_condition">Equipment Breakdown / Condition</option>
+              <option value="pricing_dispute">Extra Charge Requested</option>
+              <option value="other">Other</option>
+            </select>
+            <textarea
+              rows={2}
+              value={reportDetails}
+              onChange={(e) => setReportDetails(e.target.value)}
+              placeholder="Describe the issue briefly..."
+              className="w-full rounded-lg border px-3 py-2 text-base"
+              style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+            />
+            <div className="flex gap-3">
+              <button
+                type="submit"
+                className="min-h-[44px] rounded-lg px-4 py-2 text-base font-semibold"
+                style={{ backgroundColor: colors.statusDanger, color: colors.ivory50 }}
+              >
+                {t(lang, 'submitReportBtn')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setReportTargetId(null)}
+                className="min-h-[44px] rounded-lg border px-4 py-2 text-base font-medium"
+                style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+
         {loading ? (
           <div
             className="h-48 animate-pulse rounded-xl border"
@@ -281,6 +453,8 @@ export default function FarmerBookingsPage() {
               const contact = isContactUnlocked(booking.status)
                 ? unlockedContacts[booking.owner_id]
                 : undefined;
+              const showRentalPass =
+                booking.status === 'accepted' || booking.status === 'in_progress';
               const showAlternatives =
                 booking.status === 'rejected' || booking.status === 'expired';
               const alternatives = showAlternatives
@@ -293,7 +467,7 @@ export default function FarmerBookingsPage() {
               return (
                 <article
                   key={booking.id}
-                  className="rounded-xl border p-5 space-y-3"
+                  className="rounded-xl border p-5 space-y-4"
                   style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -315,13 +489,47 @@ export default function FarmerBookingsPage() {
                     </span>
                   </div>
 
-                  <h2 className="text-xl font-semibold">
-                    {booking.equipment?.title ?? booking.work_type}
-                  </h2>
-                  <p className="text-base" style={{ color: colors.sage600 }}>
-                    {booking.work_type} · {booking.plot_village} ·{' '}
-                    {formatPaiseToInr(booking.all_in_price_paise)}
-                  </p>
+                  <div>
+                    <h2 className="text-xl font-semibold">
+                      {booking.equipment?.title ?? booking.work_type}
+                    </h2>
+                    <p className="text-base" style={{ color: colors.sage600 }}>
+                      {booking.work_type} · {booking.plot_village} ·{' '}
+                      {formatPaiseToInr(booking.all_in_price_paise)}
+                    </p>
+                  </div>
+
+                  {showRentalPass && (
+                    <div
+                      className="rounded-xl border p-4 space-y-2"
+                      style={{
+                        backgroundColor: colors.forest900,
+                        borderColor: colors.gold500,
+                        color: colors.ivory50,
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-bold uppercase" style={{ color: colors.gold500 }}>
+                          {t(lang, 'rentalPassTitle')}
+                        </span>
+                        <span className="text-base font-bold tabular-nums">{booking.booking_code}</span>
+                      </div>
+                      <p className="text-sm" style={{ color: colors.sage200 }}>
+                        {t(lang, 'verifiedBadge')} ·{' '}
+                        {booking.price_breakdown.operator_included
+                          ? t(lang, 'operatorIncluded')
+                          : 'No Operator'}{' '}
+                        ·{' '}
+                        {booking.price_breakdown.fuel_included
+                          ? t(lang, 'fuelIncluded')
+                          : t(lang, 'fuelExtra')}
+                      </p>
+                      <p className="text-base font-semibold tabular-nums">
+                        {t(lang, 'totalAllInLabel')}: {formatPaiseToInr(booking.all_in_price_paise)} ·{' '}
+                        {booking.plot_village}
+                      </p>
+                    </div>
+                  )}
 
                   {isContactUnlocked(booking.status) ? (
                     <div
@@ -344,9 +552,59 @@ export default function FarmerBookingsPage() {
                     </p>
                   )}
 
-                  {!usingDemoData && (
-                    <div className="flex flex-wrap gap-3 pt-1">
-                      {(booking.status === 'pending' || booking.status === 'accepted') && (
+                  {booking.status === 'completed' && (
+                    <div
+                      className="rounded-lg border p-4 space-y-3"
+                      style={{ backgroundColor: colors.ivory50, borderColor: colors.sage200 }}
+                    >
+                      <h3 className="text-base font-semibold">{t(lang, 'rateAndReviewTitle')}</h3>
+                      <div className="flex flex-wrap gap-2">
+                        {[1, 2, 3, 4, 5].map((star) => {
+                          const selected = (reviewRating[booking.id] ?? 5) === star;
+                          return (
+                            <button
+                              key={star}
+                              type="button"
+                              onClick={() =>
+                                setReviewRating((prev) => ({ ...prev, [booking.id]: star }))
+                              }
+                              className="min-h-[44px] min-w-[44px] rounded-lg border px-3 text-base font-bold"
+                              style={{
+                                backgroundColor: selected ? colors.gold500 : colors.ivory100,
+                                borderColor: colors.gold500,
+                                color: colors.ink900,
+                              }}
+                            >
+                              {star} ★
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <input
+                        type="text"
+                        value={reviewComment[booking.id] ?? ''}
+                        onChange={(e) =>
+                          setReviewComment((prev) => ({ ...prev, [booking.id]: e.target.value }))
+                        }
+                        placeholder="Punctuality & equipment condition feedback..."
+                        className="min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                        style={{ backgroundColor: colors.ivory100, borderColor: colors.sage600 }}
+                      />
+                      <button
+                        type="button"
+                        disabled={busyId === booking.id}
+                        onClick={() => handleReviewSubmit(booking)}
+                        className="min-h-[44px] rounded-lg px-4 py-2 text-base font-semibold"
+                        style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                      >
+                        {t(lang, 'submitReviewBtn')}
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-3 pt-1">
+                    {!usingDemoData &&
+                      (booking.status === 'pending' || booking.status === 'accepted') && (
                         <button
                           type="button"
                           disabled={busyId === booking.id}
@@ -361,34 +619,30 @@ export default function FarmerBookingsPage() {
                           {t(lang, 'cancelBookingBtn')}
                         </button>
                       )}
-                      {booking.status === 'in_progress' && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={busyId === booking.id}
-                            onClick={() => handleTransition(booking.id, 'completed')}
-                            className="min-h-[44px] rounded-lg px-4 py-2 text-base font-semibold"
-                            style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
-                          >
-                            {t(lang, 'markCompletedBtn')}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === booking.id}
-                            onClick={() => handleTransition(booking.id, 'disputed')}
-                            className="min-h-[44px] rounded-lg border px-4 py-2 text-base font-medium"
-                            style={{
-                              backgroundColor: colors.ivory50,
-                              borderColor: colors.statusDanger,
-                              color: colors.statusDanger,
-                            }}
-                          >
-                            {t(lang, 'reportIssueBtn')}
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  )}
+                    {!usingDemoData && booking.status === 'in_progress' && (
+                      <button
+                        type="button"
+                        disabled={busyId === booking.id}
+                        onClick={() => handleTransition(booking.id, 'completed')}
+                        className="min-h-[44px] rounded-lg px-4 py-2 text-base font-semibold"
+                        style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                      >
+                        {t(lang, 'markCompletedBtn')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setReportTargetId(booking.id)}
+                      className="min-h-[44px] rounded-lg border px-4 py-2 text-sm font-medium"
+                      style={{
+                        backgroundColor: colors.ivory50,
+                        borderColor: colors.sage600,
+                        color: colors.ink900,
+                      }}
+                    >
+                      {t(lang, 'reportIssueDrawerTitle')}
+                    </button>
+                  </div>
 
                   {alternatives.length > 0 && (
                     <div
@@ -423,4 +677,3 @@ export default function FarmerBookingsPage() {
     </main>
   );
 }
-

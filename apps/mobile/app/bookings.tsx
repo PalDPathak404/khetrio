@@ -6,6 +6,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
@@ -15,6 +16,7 @@ import {
   getBookingStatusTranslationKey,
   getNearbyAlternatives,
   isContactUnlocked,
+  reviewCreateSchema,
   t,
   type BookingStatus,
   type BookingWithEquipment,
@@ -37,6 +39,9 @@ export default function FarmerBookingsScreen() {
   const [contacts, setContacts] = useState<Record<string, PrivateContact>>({});
   const [usingDemoData, setUsingDemoData] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [reviewRating, setReviewRating] = useState<Record<string, number>>({});
+  const [reviewComment, setReviewComment] = useState<Record<string, string>>({});
 
   const loadAll = useCallback(async () => {
     setDrafts(await readMobileOfflineDrafts());
@@ -131,6 +136,41 @@ export default function FarmerBookingsScreen() {
     await loadAll();
   };
 
+  const handleReviewSubmit = async (booking: BookingWithEquipment) => {
+    setError(null);
+    setNotice(null);
+    const rating = reviewRating[booking.id] ?? 5;
+    const comment = reviewComment[booking.id]?.trim() || null;
+    const parsed = reviewCreateSchema.safeParse({
+      booking_id: booking.id,
+      rating,
+      comment,
+    });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? 'Invalid review');
+      return;
+    }
+
+    const supabase = getSupabaseClient();
+    if (!supabase || !user || usingDemoData) {
+      setNotice(`${t(lang, 'reviewSavedNotice')} (Demo Preview)`);
+      return;
+    }
+
+    const { error: revError } = await supabase.from('reviews').insert({
+      booking_id: parsed.data.booking_id,
+      reviewer_id: user.id,
+      reviewee_id: booking.owner_id,
+      rating: parsed.data.rating,
+      comment: parsed.data.comment ?? null,
+    });
+    if (revError) {
+      setError(revError.message);
+      return;
+    }
+    setNotice(t(lang, 'reviewSavedNotice'));
+  };
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <Stack.Screen options={{ title: t(lang, 'myBookingsTitle') }} />
@@ -141,7 +181,13 @@ export default function FarmerBookingsScreen() {
           </View>
         )}
 
+        <View style={styles.clusterCard}>
+          <Text style={styles.clusterTitle}>{t(lang, 'khetClusterPreviewTitle')}</Text>
+          <Text style={styles.clusterBody}>{t(lang, 'khetClusterPreviewBody')}</Text>
+        </View>
+
         {error && <Text style={styles.errorText}>{error}</Text>}
+        {notice && <Text style={styles.noticeText}>{notice}</Text>}
 
         {drafts.map((draft) => (
           <View key={draft.idempotency_key} style={styles.draftCard}>
@@ -194,6 +240,55 @@ export default function FarmerBookingsScreen() {
                 {booking.work_type} · {booking.plot_village} ·{' '}
                 {formatPaiseToInr(booking.all_in_price_paise)}
               </Text>
+
+              {(booking.status === 'accepted' || booking.status === 'in_progress') && (
+                <View style={styles.rentalPass}>
+                  <Text style={styles.rentalPassTitle}>
+                    {t(lang, 'rentalPassTitle')} · {booking.booking_code}
+                  </Text>
+                  <Text style={styles.rentalPassMeta}>
+                    {t(lang, 'verifiedBadge')} · {booking.plot_village} ·{' '}
+                    {formatPaiseToInr(booking.all_in_price_paise)}
+                  </Text>
+                </View>
+              )}
+
+              {booking.status === 'completed' && (
+                <View style={styles.reviewBox}>
+                  <Text style={styles.reviewTitle}>{t(lang, 'rateAndReviewTitle')}</Text>
+                  <View style={styles.starRow}>
+                    {[1, 2, 3, 4, 5].map((star) => {
+                      const active = (reviewRating[booking.id] ?? 5) === star;
+                      return (
+                        <Pressable
+                          key={star}
+                          onPress={() =>
+                            setReviewRating((prev) => ({ ...prev, [booking.id]: star }))
+                          }
+                          style={[styles.starChip, active && styles.starChipActive]}
+                        >
+                          <Text style={styles.starText}>{star} ★</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <TextInput
+                    value={reviewComment[booking.id] ?? ''}
+                    onChangeText={(txt) =>
+                      setReviewComment((prev) => ({ ...prev, [booking.id]: txt }))
+                    }
+                    placeholder="Feedback..."
+                    style={styles.reviewInput}
+                  />
+                  <Pressable
+                    onPress={() => handleReviewSubmit(booking)}
+                    accessibilityRole="button"
+                    style={styles.primaryButton}
+                  >
+                    <Text style={styles.primaryButtonText}>{t(lang, 'submitReviewBtn')}</Text>
+                  </Pressable>
+                </View>
+              )}
 
               {isContactUnlocked(booking.status) ? (
                 <View style={styles.unlockedBox}>
@@ -328,6 +423,67 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     borderRadius: radii.md,
     fontSize: typography.bodyMinPx,
+  },
+  noticeText: {
+    backgroundColor: colors.statusSuccessBg,
+    color: colors.statusSuccess,
+    padding: spacing.md,
+    borderRadius: radii.md,
+    fontSize: typography.bodyMinPx,
+  },
+  clusterCard: {
+    backgroundColor: colors.gold100,
+    borderColor: colors.gold500,
+    borderWidth: 1,
+    borderRadius: radii.lg,
+    padding: spacing.md,
+    gap: spacing.xs,
+  },
+  clusterTitle: { color: colors.ink900, fontSize: typography.bodyMinPx, fontWeight: '700' },
+  clusterBody: { color: colors.ink900, fontSize: typography.captionMinPx },
+  rentalPass: {
+    backgroundColor: colors.forest900,
+    borderColor: colors.gold500,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    padding: spacing.md,
+    gap: spacing.xs,
+    marginTop: spacing.xs,
+  },
+  rentalPassTitle: { color: colors.gold500, fontSize: typography.bodyMinPx, fontWeight: '700' },
+  rentalPassMeta: { color: colors.ivory50, fontSize: typography.captionMinPx },
+  reviewBox: {
+    backgroundColor: colors.ivory50,
+    borderColor: colors.sage200,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    padding: spacing.md,
+    gap: spacing.xs,
+    marginTop: spacing.xs,
+  },
+  reviewTitle: { color: colors.ink900, fontSize: typography.bodyMinPx, fontWeight: '700' },
+  starRow: { flexDirection: 'row', gap: spacing.xs, flexWrap: 'wrap' },
+  starChip: {
+    minHeight: touchTargets.mobileMinDp,
+    minWidth: touchTargets.mobileMinDp,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.gold500,
+    backgroundColor: colors.ivory100,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  starChipActive: { backgroundColor: colors.gold500 },
+  starText: { color: colors.ink900, fontSize: typography.captionMinPx, fontWeight: '700' },
+  reviewInput: {
+    minHeight: touchTargets.mobileMinDp,
+    backgroundColor: colors.ivory100,
+    borderColor: colors.sage600,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    fontSize: typography.bodyMinPx,
+    color: colors.ink900,
   },
 });
 

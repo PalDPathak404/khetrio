@@ -7,6 +7,7 @@ export * from './state-machine';
 export * from './i18n';
 export * from './marketplace';
 export * from './booking';
+export * from './voice';
 
 export const KHETRIO_APP_META = {
   name: 'Khetrio',

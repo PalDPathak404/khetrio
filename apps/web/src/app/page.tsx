@@ -8,6 +8,7 @@ import {
   type UserRole,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
+import { DemoGuideBanner } from '@/components/DemoGuideBanner';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { RoleControls } from '@/components/RoleControls';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
@@ -117,6 +118,8 @@ export default async function HomePage() {
             <p className="mt-2 text-base">{t(lang, 'supabaseNotConfiguredBody')}</p>
           </section>
         )}
+
+        <DemoGuideBanner lang={lang} />
 
         <section
           className="rounded-xl border p-6 space-y-4"

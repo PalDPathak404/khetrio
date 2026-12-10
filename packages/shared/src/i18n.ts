@@ -131,6 +131,23 @@ const EN_DICT = {
   statusCancelledByFarmer: 'Cancelled by Farmer',
   statusCancelledByOwner: 'Cancelled by Owner',
   statusDisputed: 'Disputed',
+  voiceSearchTitle: 'Speak Requirement (Gujarati / Hindi / English)',
+  voiceMicStart: 'Speak Requirement',
+  voiceMicListening: 'Listening...',
+  voiceApplyFilters: 'Apply Voice Filters',
+  voiceDetectedLabel: 'Detected Filters',
+  rentalPassTitle: 'Khetrio Rental Pass',
+  rateAndReviewTitle: 'Rate & Review Machinery',
+  submitReviewBtn: 'Submit Review',
+  reviewSavedNotice: 'Thank you — review recorded.',
+  reportIssueDrawerTitle: 'Report an Issue',
+  submitReportBtn: 'Submit Report',
+  reportSavedNotice: 'Issue report logged for review.',
+  khetClusterPreviewTitle: 'KhetCluster Voluntary Neighborhood Preview',
+  khetClusterPreviewBody:
+    'Proposed feature: neighboring pending requests in the same village can coordinate mobilization while every farmer retains individual consent and booking control.',
+  demoGuideTitle: 'Hackathon Live Demo Guide',
+  demoGuideToggle: 'Toggle Demo Guide',
 } as const;
 
 export type TranslationKey = keyof typeof EN_DICT;
@@ -260,6 +277,23 @@ const GU_DICT: Record<TranslationKey, string> = {
   statusCancelledByFarmer: 'ખેડૂત દ્વારા રદ',
   statusCancelledByOwner: 'માલિક દ્વારા રદ',
   statusDisputed: 'વિવાદિત',
+  voiceSearchTitle: 'બોલીને શોધો (ગુજરાતી / હિન્દી / અંગ્રેજી)',
+  voiceMicStart: 'બોલીને જરૂરિયાત જણાવો',
+  voiceMicListening: 'સાંભળી રહ્યા છીએ...',
+  voiceApplyFilters: 'ફિલ્ટર લાગુ કરો',
+  voiceDetectedLabel: 'ઓળખાયેલ ફિલ્ટર્સ',
+  rentalPassTitle: 'ખેત્રિયો રેન્ટલ પાસ',
+  rateAndReviewTitle: 'યંત્ર અને સેવાનું રેટિંગ આપો',
+  submitReviewBtn: 'રિવ્યુ મોકલો',
+  reviewSavedNotice: 'આભાર — રિવ્યુ નોંધાઈ ગયો.',
+  reportIssueDrawerTitle: 'સમસ્યા નોંધાવો',
+  submitReportBtn: 'રિપોર્ટ મોકલો',
+  reportSavedNotice: 'તમારો રિપોર્ટ તપાસ માટે નોંધાયો છે.',
+  khetClusterPreviewTitle: 'KhetCluster સ્વૈચ્છિક ગામ સંકલન (પૂર્વાવલોકન)',
+  khetClusterPreviewBody:
+    'પ્રસ્તાવિત સુવિધા: એક જ ગામની નજીકની વિનંતીઓ સાથે આવવા-જવાનો ખર્ચ વહેંચી શકે છે, જ્યાં દરેક ખેડૂતની વ્યક્તિગત સંમતિ અકબંધ રહે છે.',
+  demoGuideTitle: 'હેકાથોન લાઇવ ડેમો માર્ગદર્શિકા',
+  demoGuideToggle: 'ડેમો ગાઇડ જુઓ/છુપાવો',
 };
 
 const HI_DICT: Record<TranslationKey, string> = {
@@ -387,6 +421,23 @@ const HI_DICT: Record<TranslationKey, string> = {
   statusCancelledByFarmer: 'किसान द्वारा रद्द',
   statusCancelledByOwner: 'मालिक द्वारा रद्द',
   statusDisputed: 'विवादित',
+  voiceSearchTitle: 'बोलकर खोजें (गुजराती / हिंदी / अंग्रेज़ी)',
+  voiceMicStart: 'बोलकर आवश्यकता बताएँ',
+  voiceMicListening: 'सुन रहे हैं...',
+  voiceApplyFilters: 'फ़िल्टर लागू करें',
+  voiceDetectedLabel: 'पहचाने गए फ़िल्टर',
+  rentalPassTitle: 'खेत्रियो रेंटल पास',
+  rateAndReviewTitle: 'मशीनरी और सेवा को रेट करें',
+  submitReviewBtn: 'समीक्षा सबमिट करें',
+  reviewSavedNotice: 'धन्यवाद — समीक्षा दर्ज हो गई।',
+  reportIssueDrawerTitle: 'समस्या रिपोर्ट करें',
+  submitReportBtn: 'रिपोर्ट भेजें',
+  reportSavedNotice: 'जांच के लिए समस्या रिपोर्ट दर्ज हो गई।',
+  khetClusterPreviewTitle: 'KhetCluster स्वैच्छिक पड़ोस पूर्वावलोकन',
+  khetClusterPreviewBody:
+    'प्रस्तावित सुविधा: एक ही गाँव के नज़दीकी अनुरोध यात्रा खर्च साझा कर सकते हैं, जिसमें हर किसान की व्यक्तिगत सहमति सुरक्षित रहती है।',
+  demoGuideTitle: 'हैकथॉन लाइव डेमो गाइड',
+  demoGuideToggle: 'डेमो गाइड दिखाएँ/छिपाएँ',
 };
 
 const DICTIONARIES: Readonly<Record<PreferredLanguage, Record<TranslationKey, string>>> = {

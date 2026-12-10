@@ -18,6 +18,7 @@ import {
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { VoiceDiscoveryBar } from '@/components/VoiceDiscoveryBar';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import { createClient } from '@/lib/supabase/client';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
@@ -230,6 +231,15 @@ export default function ExplorePage() {
             {error}
           </div>
         )}
+
+        <VoiceDiscoveryBar
+          lang={lang}
+          onApply={(parsed) => {
+            if (parsed.operation) setOperation(parsed.operation);
+            if (parsed.category) setCategory(parsed.category);
+            if (parsed.locationPresetId) setPresetId(parsed.locationPresetId);
+          }}
+        />
 
         <section
           className="rounded-xl border p-5 space-y-5"

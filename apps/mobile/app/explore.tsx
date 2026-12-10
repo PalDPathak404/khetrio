@@ -5,6 +5,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
@@ -12,14 +13,17 @@ import {
   DEMO_EQUIPMENT_CATALOG,
   FARMWORK_OPERATIONS,
   GUJARAT_LOCATION_PRESETS,
+  VOICE_SAMPLE_PHRASES,
   calculateHaversineKm,
   formatPaiseToInr,
   getAvailabilityPulseStatus,
   getLowestRatePaise,
+  parseVoiceDiscoveryQuery,
   t,
   type EquipmentListingItem,
   type FarmWorkOperation,
   type PreferredLanguage,
+  type VoiceDiscoveryResult,
 } from '@khetrio/shared';
 import { colors, radii, spacing, touchTargets, typography } from '@khetrio/ui-tokens';
 import { useAuth } from '../src/context/AuthContext';
@@ -53,6 +57,8 @@ export default function ExploreScreen() {
   const [radiusKm, setRadiusKm] = useState(25);
   const [operation, setOperation] = useState<FarmWorkOperation | 'all'>('all');
   const [sortMode, setSortMode] = useState<'nearest' | 'lowest_rate'>('nearest');
+  const [voiceText, setVoiceText] = useState('');
+  const [voiceParsed, setVoiceParsed] = useState<VoiceDiscoveryResult | null>(null);
   const [items, setItems] = useState<EquipmentListingItem[]>([]);
   const [usingDemoData, setUsingDemoData] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -144,6 +150,53 @@ export default function ExploreScreen() {
             <Text style={styles.demoBannerText}>{t(lang, 'demoDataBanner')}</Text>
           </View>
         )}
+
+        <View style={styles.voiceCard}>
+          <Text style={styles.label}>{t(lang, 'voiceSearchTitle')}</Text>
+          <TextInput
+            value={voiceText}
+            onChangeText={setVoiceText}
+            placeholder="રીબડા પાસે રોટાવેટર જોઈએ"
+            style={styles.voiceInput}
+          />
+          <Pressable
+            onPress={() => {
+              const res = parseVoiceDiscoveryQuery(voiceText);
+              setVoiceParsed(res);
+              if (res.operation) setOperation(res.operation);
+              if (res.locationPresetId) setPresetId(res.locationPresetId);
+            }}
+            accessibilityRole="button"
+            style={styles.voiceButton}
+          >
+            <Text style={styles.primaryButtonText}>{t(lang, 'voiceApplyFilters')}</Text>
+          </Pressable>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View style={styles.chipRow}>
+              {VOICE_SAMPLE_PHRASES.map((sample) => (
+                <Pressable
+                  key={sample.label}
+                  onPress={() => {
+                    setVoiceText(sample.phrase);
+                    const res = parseVoiceDiscoveryQuery(sample.phrase);
+                    setVoiceParsed(res);
+                    if (res.operation) setOperation(res.operation);
+                    if (res.locationPresetId) setPresetId(res.locationPresetId);
+                  }}
+                  style={styles.demoChip}
+                >
+                  <Text style={styles.chipText}>{sample.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </ScrollView>
+          {voiceParsed && (voiceParsed.operation || voiceParsed.locationPresetId) && (
+            <Text style={styles.pulseText}>
+              {t(lang, 'voiceDetectedLabel')}:{' '}
+              {[voiceParsed.operation, voiceParsed.locationPresetId].filter(Boolean).join(' · ')}
+            </Text>
+          )}
+        </View>
 
         <View style={styles.filterCard}>
           <Text style={styles.label}>{t(lang, 'locationPresetLabel')}</Text>
@@ -351,5 +404,39 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
   },
   primaryButtonText: { color: colors.ivory50, fontSize: typography.bodyMinPx, fontWeight: '700' },
+  voiceCard: {
+    backgroundColor: colors.ivory100,
+    borderColor: colors.gold500,
+    borderWidth: 1,
+    borderRadius: radii.lg,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  voiceInput: {
+    minHeight: touchTargets.mobileMinDp,
+    backgroundColor: colors.ivory50,
+    borderColor: colors.sage600,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    fontSize: typography.bodyMinPx,
+    color: colors.ink900,
+  },
+  voiceButton: {
+    minHeight: touchTargets.voiceButtonDp,
+    backgroundColor: colors.forest700,
+    borderRadius: radii.md,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  demoChip: {
+    minHeight: touchTargets.mobileMinDp,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.gold500,
+    backgroundColor: colors.gold100,
+    justifyContent: 'center',
+  },
 });
 
