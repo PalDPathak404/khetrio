@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import {
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
   LANGUAGE_LABELS,
@@ -21,11 +21,18 @@ import {
   type PreferredLanguage,
   type SettlementStatus,
 } from '@khetrio/shared';
-import { colors, radii, spacing, touchTargets, typography } from '@khetrio/ui-tokens';
+import { colors, radii, spacing, touchTargets } from '@khetrio/ui-tokens';
 import { useAuth } from '../../src/context/AuthContext';
 import { getSupabaseClient } from '../../src/lib/supabase';
 
 const LANGUAGES: readonly PreferredLanguage[] = ['gu', 'hi', 'en'];
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'K';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
+}
 
 export default function ProfileOwnerTabScreen() {
   const router = useRouter();
@@ -47,7 +54,11 @@ export default function ProfileOwnerTabScreen() {
     }
 
     const [{ data: eqData }, { data: bkData }] = await Promise.all([
-      supabase.from('equipment').select('*').eq('owner_id', user.id).order('created_at', { ascending: false }),
+      supabase
+        .from('equipment')
+        .select('*')
+        .eq('owner_id', user.id)
+        .order('created_at', { ascending: false }),
       supabase
         .from('bookings')
         .select('*, equipment(id, title, category, village, brand_model)')
@@ -128,26 +139,51 @@ export default function ProfileOwnerTabScreen() {
 
   const summary = summarizeOwnerEarnings(ownerItems, ownerBookings);
 
+  const displayName =
+    profile?.full_name ||
+    (user?.email ? user.email.split('@')[0] : null) ||
+    'Welcome to Khetrio';
+
+  const roleLabel =
+    profile?.role === 'admin'
+      ? t(lang, 'navAdmin')
+      : profile?.role === 'coordinator'
+        ? t(lang, 'navCoordinator')
+        : profile?.role === 'owner'
+          ? t(lang, 'roleOwner')
+          : t(lang, 'roleFarmer');
+
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <ScrollView contentContainerStyle={styles.container}>
+    <SafeAreaView edges={['top']} style={styles.safeArea}>
+      <ScrollView
+        contentContainerStyle={styles.container}
+        showsVerticalScrollIndicator={false}
+      >
         <Text style={styles.screenTitle}>
           {isOwnerOrAdmin ? t(lang, 'profileOwnerHubTitle') : t(lang, 'tabProfile')}
         </Text>
 
-        {/* Account & Language Card */}
+        {/* Rich Account Header Card */}
         <View style={styles.heroCard}>
-          <Text style={styles.heroName}>
-            {profile?.full_name ?? (user ? user.email ?? 'Signed-in User' : 'Welcome to Khetrio')}
-          </Text>
-          <Text style={styles.heroSub}>
-            {profile
-              ? `${profile.role.toUpperCase()} · ${profile.village ?? 'Gujarat'}`
-              : user
-                ? 'Complete your village profile to start booking or listing equipment.'
-                : 'Sign in or create an account to book machines, save favorites, or list your fleet.'}
-          </Text>
+          <View style={styles.profileTopRow}>
+            <View style={styles.avatarCircle}>
+              <Text style={styles.avatarText}>{getInitials(displayName)}</Text>
+            </View>
+            <View style={styles.profileInfoCol}>
+              <Text style={styles.heroName} numberOfLines={1}>
+                {displayName}
+              </Text>
+              <Text style={styles.heroSub} numberOfLines={2}>
+                {profile
+                  ? `${roleLabel} · ${[profile.village, profile.district].filter(Boolean).join(', ') || 'Gujarat'}`
+                  : user?.email
+                    ? `${user.email} · Complete your village setup`
+                    : 'Sign in to book machinery, save favorites, or list your fleet.'}
+              </Text>
+            </View>
+          </View>
 
+          {/* Language Selector */}
           <View style={styles.langRow}>
             {LANGUAGES.map((code) => {
               const active = code === lang;
@@ -165,6 +201,7 @@ export default function ProfileOwnerTabScreen() {
             })}
           </View>
 
+          {/* Primary Account CTA Row (no duplicate buttons) */}
           <View style={styles.actionRow}>
             {user ? (
               <>
@@ -172,7 +209,9 @@ export default function ProfileOwnerTabScreen() {
                   <Pressable onPress={() => void toggleRole()} style={styles.goldButton}>
                     <Ionicons name="swap-horizontal" size={18} color={colors.ink900} />
                     <Text style={styles.goldButtonText}>
-                      {profile.role === 'farmer' ? t(lang, 'switchRoleToOwner') : t(lang, 'switchRoleToFarmer')}
+                      {profile.role === 'farmer'
+                        ? t(lang, 'switchRoleToOwner')
+                        : t(lang, 'switchRoleToFarmer')}
                     </Text>
                   </Pressable>
                 ) : (
@@ -182,6 +221,7 @@ export default function ProfileOwnerTabScreen() {
                   </Pressable>
                 )}
                 <Pressable onPress={() => void signOut()} style={styles.outlineLightBtn}>
+                  <Ionicons name="log-out-outline" size={18} color={colors.ivory50} />
                   <Text style={styles.outlineLightText}>{t(lang, 'signOut')}</Text>
                 </Pressable>
               </>
@@ -212,11 +252,86 @@ export default function ProfileOwnerTabScreen() {
         {error && <Text style={styles.errorText}>{error}</Text>}
         {notice && <Text style={styles.noticeText}>{notice}</Text>}
 
-        {user && (
-          <Pressable onPress={() => router.push('/onboarding')} style={styles.secondaryButton}>
-            <Text style={styles.secondaryButtonText}>Edit Village &amp; Contact Profile</Text>
+        {/* Clean Native-Style Account & Quick Actions Menu */}
+        <View style={styles.menuCard}>
+          {user && (
+            <Pressable
+              onPress={() => router.push('/onboarding')}
+              style={({ pressed }) => [styles.menuRow, pressed && styles.menuRowPressed]}
+            >
+              <View style={styles.menuIconWrap}>
+                <Ionicons name="person-circle-outline" size={22} color={colors.forest700} />
+              </View>
+              <View style={styles.menuTextCol}>
+                <Text style={styles.menuTitle}>Village &amp; Contact Profile</Text>
+                <Text style={styles.menuSub}>
+                  {profile?.village
+                    ? `${profile.village}, ${profile.taluka ?? profile.district ?? 'Gujarat'}`
+                    : 'Add village, taluka & phone for bookings'}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.sage600} />
+            </Pressable>
+          )}
+
+          <Pressable
+            onPress={() => router.push('/(tabs)/explore?view=map')}
+            style={({ pressed }) => [
+              styles.menuRow,
+              user && styles.menuRowDivider,
+              pressed && styles.menuRowPressed,
+            ]}
+          >
+            <View style={styles.menuIconWrap}>
+              <Ionicons name="map-outline" size={22} color={colors.forest700} />
+            </View>
+            <View style={styles.menuTextCol}>
+              <Text style={styles.menuTitle}>Nearby Machinery Map</Text>
+              <Text style={styles.menuSub}>Locate tractors &amp; implements around your GPS</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.sage600} />
           </Pressable>
-        )}
+
+          {user && (
+            <Pressable
+              onPress={() => router.push('/(tabs)/bookings')}
+              style={({ pressed }) => [
+                styles.menuRow,
+                styles.menuRowDivider,
+                pressed && styles.menuRowPressed,
+              ]}
+            >
+              <View style={styles.menuIconWrap}>
+                <Ionicons name="calendar-outline" size={22} color={colors.forest700} />
+              </View>
+              <View style={styles.menuTextCol}>
+                <Text style={styles.menuTitle}>{t(lang, 'myBookingsTitle')}</Text>
+                <Text style={styles.menuSub}>Active rental passes &amp; booking history</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.sage600} />
+            </Pressable>
+          )}
+
+          {user && (
+            <Pressable
+              onPress={() => router.push('/(tabs)/saved')}
+              style={({ pressed }) => [
+                styles.menuRow,
+                styles.menuRowDivider,
+                pressed && styles.menuRowPressed,
+              ]}
+            >
+              <View style={styles.menuIconWrap}>
+                <Ionicons name="bookmark-outline" size={22} color={colors.forest700} />
+              </View>
+              <View style={styles.menuTextCol}>
+                <Text style={styles.menuTitle}>{t(lang, 'savedTitle')}</Text>
+                <Text style={styles.menuSub}>Quick access to shortlisted machines</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.sage600} />
+            </Pressable>
+          )}
+        </View>
 
         {/* Owner Hub sections — strictly visible only for Owner / Admin accounts */}
         {user && isOwnerOrAdmin && (
@@ -225,7 +340,9 @@ export default function ProfileOwnerTabScreen() {
             <View style={styles.statsGrid}>
               <View style={styles.statBox}>
                 <Text style={styles.captionText}>{t(lang, 'completedEarnings')}</Text>
-                <Text style={styles.statValue}>{formatPaiseToInr(summary.completedEarningsPaise)}</Text>
+                <Text style={styles.statValue}>
+                  {formatPaiseToInr(summary.completedEarningsPaise)}
+                </Text>
               </View>
               <View style={styles.statBox}>
                 <Text style={styles.captionText}>{t(lang, 'confirmedUpcomingValue')}</Text>
@@ -350,13 +467,17 @@ export default function ProfileOwnerTabScreen() {
                           onPress={() => void handleSettlement(booking.id, 'cash_settled')}
                           style={styles.secondaryButton}
                         >
-                          <Text style={styles.secondaryButtonText}>{t(lang, 'markCashSettled')}</Text>
+                          <Text style={styles.secondaryButtonText}>
+                            {t(lang, 'markCashSettled')}
+                          </Text>
                         </Pressable>
                         <Pressable
                           onPress={() => void handleSettlement(booking.id, 'upi_settled')}
                           style={styles.secondaryButton}
                         >
-                          <Text style={styles.secondaryButtonText}>{t(lang, 'markUpiSettled')}</Text>
+                          <Text style={styles.secondaryButtonText}>
+                            {t(lang, 'markUpiSettled')}
+                          </Text>
                         </Pressable>
                       </View>
                     )}
@@ -372,50 +493,100 @@ export default function ProfileOwnerTabScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.ivory50 },
-  container: { padding: spacing.lg, gap: spacing.md },
+  container: { padding: spacing.lg, gap: spacing.md, paddingBottom: 32 },
   screenTitle: { color: colors.forest900, fontSize: 24, fontWeight: '800' },
   heroCard: {
     backgroundColor: colors.forest900,
-    borderRadius: radii.lg,
+    borderRadius: 20,
     padding: spacing.lg,
-    gap: spacing.sm,
+    gap: spacing.md,
+    elevation: 3,
   },
+  profileTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  avatarCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 18,
+    backgroundColor: colors.gold500,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: { color: colors.ink900, fontSize: 21, fontWeight: '800' },
+  profileInfoCol: { flex: 1, gap: 3 },
   heroName: { color: colors.ivory50, fontSize: 20, fontWeight: '800' },
-  heroSub: { color: colors.sage200, fontSize: 14 },
+  heroSub: { color: colors.sage200, fontSize: 14, lineHeight: 19 },
   langRow: { flexDirection: 'row', gap: spacing.xs, flexWrap: 'wrap' },
   langChip: {
-    minHeight: 44,
-    paddingHorizontal: spacing.md,
+    minHeight: 40,
+    paddingHorizontal: 14,
     justifyContent: 'center',
-    borderRadius: radii.md,
+    borderRadius: 11,
     borderWidth: 1,
-    borderColor: colors.sage600,
+    borderColor: 'rgba(220,229,221,0.35)',
   },
   langChipActive: { backgroundColor: colors.ivory50, borderColor: colors.ivory50 },
-  langChipText: { color: colors.ivory50, fontSize: 15, fontWeight: '700' },
+  langChipText: { color: colors.ivory50, fontSize: 14, fontWeight: '700' },
   langChipTextActive: { color: colors.forest900 },
   goldButton: {
     flex: 1,
     minHeight: touchTargets.mobileMinDp,
     backgroundColor: colors.gold500,
-    borderRadius: radii.md,
+    borderRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     paddingHorizontal: spacing.md,
   },
-  goldButtonText: { color: colors.ink900, fontSize: 15, fontWeight: '700' },
+  goldButtonText: { color: colors.ink900, fontSize: 15, fontWeight: '800' },
   outlineLightBtn: {
     minHeight: touchTargets.mobileMinDp,
     borderWidth: 1,
-    borderColor: colors.sage200,
-    borderRadius: radii.md,
+    borderColor: 'rgba(220,229,221,0.45)',
+    borderRadius: 12,
+    flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
+    gap: 6,
     paddingHorizontal: spacing.md,
   },
   outlineLightText: { color: colors.ivory50, fontSize: 15, fontWeight: '700' },
+  menuCard: {
+    backgroundColor: colors.ivory100,
+    borderColor: colors.sage200,
+    borderWidth: 1,
+    borderRadius: 18,
+    overflow: 'hidden',
+    elevation: 1,
+  },
+  menuRow: {
+    minHeight: 68,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  menuRowDivider: {
+    borderTopWidth: 1,
+    borderTopColor: colors.sage200,
+  },
+  menuRowPressed: { backgroundColor: colors.sage200 },
+  menuIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: colors.sage200,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuTextCol: { flex: 1, gap: 2 },
+  menuTitle: { color: colors.ink900, fontSize: 16, fontWeight: '700' },
+  menuSub: { color: colors.sage600, fontSize: 13, fontWeight: '500' },
   warningCard: {
     backgroundColor: colors.statusWarningBg,
     borderColor: colors.gold500,
@@ -440,15 +611,15 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     fontSize: 15,
   },
-  sectionTitle: { color: colors.ink900, fontSize: 19, fontWeight: '800' },
+  sectionTitle: { color: colors.ink900, fontSize: 19, fontWeight: '800', marginTop: 4 },
   linkText: { color: colors.forest700, fontSize: 15, fontWeight: '700' },
-  statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  statsGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 },
   statBox: {
-    width: '48%',
+    width: '48.2%',
     backgroundColor: colors.ivory100,
     borderColor: colors.sage200,
     borderWidth: 1,
-    borderRadius: radii.lg,
+    borderRadius: 16,
     padding: spacing.md,
     gap: 4,
   },
@@ -462,7 +633,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ivory100,
     borderColor: colors.sage200,
     borderWidth: 1,
-    borderRadius: radii.lg,
+    borderRadius: 18,
     padding: spacing.lg,
     gap: spacing.sm,
   },
@@ -472,8 +643,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
   },
-  codeText: { color: colors.sage600, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  statusText: { color: colors.forest900, fontSize: 13, fontWeight: '800', textTransform: 'uppercase' },
+  codeText: {
+    color: colors.sage600,
+    fontSize: 14,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  statusText: {
+    color: colors.forest900,
+    fontSize: 13,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+  },
   cardTitle: { color: colors.ink900, fontSize: 17, fontWeight: '800' },
   captionText: { color: colors.sage600, fontSize: 14, fontVariant: ['tabular-nums'] },
   actionRow: { flexDirection: 'row', gap: spacing.sm },
@@ -481,7 +662,7 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: touchTargets.mobileMinDp,
     backgroundColor: colors.forest700,
-    borderRadius: radii.md,
+    borderRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -495,7 +676,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ivory50,
     borderColor: colors.sage600,
     borderWidth: 1,
-    borderRadius: radii.md,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: spacing.sm,
@@ -507,7 +688,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ivory50,
     borderColor: colors.statusDanger,
     borderWidth: 1,
-    borderRadius: radii.md,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: spacing.md,

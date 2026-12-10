@@ -12,10 +12,8 @@ import {
   Phone,
   RefreshCw,
   ShieldAlert,
-  Sparkles,
   Star,
   Trash2,
-  Users,
 } from 'lucide-react';
 import {
   findRescueAlternatives,
@@ -39,8 +37,6 @@ import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import { readOfflineDrafts, removeOfflineDraft, saveOfflineDraft } from '@/lib/offline-drafts';
 import { createClient } from '@/lib/supabase/client';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
-
-const KHET_CLUSTER_STORAGE_KEY = 'khetrio_khetcluster_opt_in_v1';
 
 function readCookieLang(): PreferredLanguage {
   if (typeof document === 'undefined') return 'gu';
@@ -71,7 +67,6 @@ export default function FarmerBookingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [clusterOptIn, setClusterOptIn] = useState(false);
 
   // Review & Report states
   const [reviewRating, setReviewRating] = useState<Record<string, number>>({});
@@ -161,11 +156,6 @@ export default function FarmerBookingsPage() {
 
   useEffect(() => {
     setLang(readCookieLang());
-    try {
-      setClusterOptIn(window.localStorage.getItem(KHET_CLUSTER_STORAGE_KEY) === 'true');
-    } catch {
-      // Ignore storage access errors
-    }
     void loadBookings();
 
     const onLangChange = (ev: Event) => {
@@ -175,16 +165,6 @@ export default function FarmerBookingsPage() {
     window.addEventListener(LANGUAGE_CHANGE_EVENT, onLangChange);
     return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLangChange);
   }, [loadBookings]);
-
-  const handleToggleClusterOptIn = () => {
-    const next = !clusterOptIn;
-    setClusterOptIn(next);
-    try {
-      window.localStorage.setItem(KHET_CLUSTER_STORAGE_KEY, String(next));
-    } catch {
-      // Ignore storage errors
-    }
-  };
 
   const handleSyncDraft = async (draft: OfflineBookingDraft) => {
     const supabase = createClient();
@@ -947,51 +927,6 @@ export default function FarmerBookingsPage() {
                 </article>
               );
             })}
-          </section>
-        )}
-
-        {/* KhetCluster Voluntary Neighborhood Coordination Card */}
-        {userId && (
-          <section
-            className="rounded-xl border p-5 space-y-3"
-            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage600 }}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="inline-flex items-center gap-2 text-lg font-bold">
-                <Users className="w-5 h-5" style={{ color: colors.forest700 }} aria-hidden="true" />
-                <span>{t(lang, 'khetClusterTitle')}</span>
-              </h2>
-              <span
-                className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-bold"
-                style={{
-                  backgroundColor: colors.statusWarningBg,
-                  borderColor: colors.gold500,
-                  color: colors.statusWarning,
-                }}
-              >
-                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{t(lang, 'khetClusterBetaTag')}</span>
-              </span>
-            </div>
-            <p className="text-base" style={{ color: colors.sage600 }}>
-              {t(lang, 'khetClusterBody')}
-            </p>
-            <button
-              type="button"
-              onClick={handleToggleClusterOptIn}
-              aria-pressed={clusterOptIn}
-              className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-base font-semibold"
-              style={{
-                backgroundColor: clusterOptIn ? colors.statusSuccessBg : colors.forest700,
-                borderColor: clusterOptIn ? colors.statusSuccess : colors.forest700,
-                color: clusterOptIn ? colors.statusSuccess : colors.ivory50,
-              }}
-            >
-              <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-              <span>
-                {clusterOptIn ? t(lang, 'khetClusterOptedIn') : t(lang, 'khetClusterOptIn')}
-              </span>
-            </button>
           </section>
         )}
       </div>

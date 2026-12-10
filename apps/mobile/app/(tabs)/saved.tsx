@@ -1,20 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import {
+  ActivityIndicator,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
   formatPaiseToInr,
   t,
   type EquipmentListingItem,
 } from '@khetrio/shared';
-import { colors, radii, spacing, touchTargets, typography } from '@khetrio/ui-tokens';
+import { colors, spacing, touchTargets } from '@khetrio/ui-tokens';
 import { useAuth } from '../../src/context/AuthContext';
 import {
   fetchMobileSavedEquipmentIds,
@@ -70,10 +71,19 @@ export default function SavedTabScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <ScrollView contentContainerStyle={styles.container}>
-        <Text style={styles.screenTitle}>{t(lang, 'savedTitle')}</Text>
-        <Text style={styles.subtitle}>{t(lang, 'savedSubtitle')}</Text>
+    <SafeAreaView edges={['top']} style={styles.safeArea}>
+      <ScrollView
+        contentContainerStyle={styles.container}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.headerBlock}>
+          <Text style={styles.screenTitle}>{t(lang, 'savedTitle')}</Text>
+          <Text style={styles.subtitle}>
+            {savedItems.length > 0
+              ? `${savedItems.length} saved ${savedItems.length === 1 ? 'machine' : 'machines'}`
+              : t(lang, 'savedSubtitle')}
+          </Text>
+        </View>
 
         {!configured ? (
           <View style={styles.warningCard}>
@@ -82,27 +92,46 @@ export default function SavedTabScreen() {
           </View>
         ) : !user ? (
           <View style={styles.emptyCard}>
-            <Ionicons name="lock-closed-outline" size={36} color={colors.forest700} />
+            <View style={styles.emptyIconCircle}>
+              <Ionicons name="lock-closed-outline" size={30} color={colors.forest700} />
+            </View>
+            <Text style={styles.emptyTitle}>{t(lang, 'signIn')}</Text>
             <Text style={styles.emptyText}>{t(lang, 'authRequiredNotice')}</Text>
             <Pressable
               onPress={() => router.push('/login')}
-              style={styles.primaryButton}
+              style={styles.emptyPrimaryBtn}
             >
               <Text style={styles.primaryButtonText}>{t(lang, 'signIn')}</Text>
             </Pressable>
           </View>
         ) : loading ? (
-          <Text style={styles.bodyText}>{t(lang, 'searchLoading')}</Text>
+          <View style={styles.loadingBox}>
+            <ActivityIndicator size="large" color={colors.forest700} />
+            <Text style={styles.captionText}>{t(lang, 'searchLoading')}</Text>
+          </View>
         ) : savedItems.length === 0 ? (
           <View style={styles.emptyCard}>
-            <Ionicons name="bookmark-outline" size={36} color={colors.sage600} />
+            <View style={styles.emptyIconCircle}>
+              <Ionicons name="bookmark-outline" size={30} color={colors.forest700} />
+            </View>
+            <Text style={styles.emptyTitle}>No saved machinery yet</Text>
             <Text style={styles.emptyText}>{t(lang, 'savedEmpty')}</Text>
-            <Pressable
-              onPress={() => router.push('/(tabs)/explore')}
-              style={styles.primaryButton}
-            >
-              <Text style={styles.primaryButtonText}>{t(lang, 'exploreTitle')}</Text>
-            </Pressable>
+            <View style={styles.emptyBtnStack}>
+              <Pressable
+                onPress={() => router.push('/(tabs)/explore')}
+                style={({ pressed }) => [styles.emptyPrimaryBtn, pressed && styles.pressedScale]}
+              >
+                <Ionicons name="search" size={18} color={colors.ivory50} />
+                <Text style={styles.primaryButtonText}>{t(lang, 'exploreTitle')}</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => router.push('/(tabs)/explore?view=map')}
+                style={({ pressed }) => [styles.emptySecondaryBtn, pressed && styles.pressedScale]}
+              >
+                <Ionicons name="map-outline" size={18} color={colors.forest900} />
+                <Text style={styles.secondaryButtonText}>View Nearby Map</Text>
+              </Pressable>
+            </View>
           </View>
         ) : (
           savedItems.map((item) => (
@@ -111,29 +140,36 @@ export default function SavedTabScreen() {
                 <View style={styles.leftCol}>
                   <Text style={styles.cardTitle}>{item.title}</Text>
                   <Text style={styles.captionText}>
-                    {item.village}, {item.taluka} · {formatPaiseToInr(item.hourly_rate_paise)}
-                    {t(lang, 'perHour')}
+                    {item.village}, {item.taluka}
                   </Text>
                 </View>
                 <Pressable
                   onPress={() => void handleRemove(item.id)}
                   accessibilityRole="button"
+                  accessibilityLabel="Remove saved machine"
                   style={styles.iconBtn}
                 >
-                  <Ionicons name="bookmark" size={22} color={colors.forest700} />
+                  <Ionicons name="bookmark" size={21} color={colors.forest900} />
                 </Pressable>
               </View>
+
+              <Text style={styles.priceText}>
+                {formatPaiseToInr(item.hourly_rate_paise)}
+                <Text style={styles.priceUnit}>{t(lang, 'perHour')}</Text>
+              </Text>
+
               <View style={styles.actionRow}>
                 <Pressable
                   onPress={() => router.push(`/equipment/${item.id}`)}
-                  style={styles.secondaryButton}
+                  style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressedScale]}
                 >
                   <Text style={styles.secondaryButtonText}>{t(lang, 'viewDetails')}</Text>
                 </Pressable>
                 <Pressable
                   onPress={() => router.push(`/book/${item.id}`)}
-                  style={styles.primaryButton}
+                  style={({ pressed }) => [styles.primaryButton, pressed && styles.pressedScale]}
                 >
+                  <Ionicons name="calendar-outline" size={17} color={colors.ivory50} />
                   <Text style={styles.primaryButtonText}>{t(lang, 'requestBooking')}</Text>
                 </Pressable>
               </View>
@@ -147,15 +183,16 @@ export default function SavedTabScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.ivory50 },
-  container: { padding: spacing.lg, gap: spacing.md },
+  container: { padding: spacing.lg, gap: spacing.md, paddingBottom: 32 },
+  headerBlock: { gap: 2 },
   screenTitle: { color: colors.forest900, fontSize: 24, fontWeight: '800' },
-  subtitle: { color: colors.sage600, fontSize: typography.bodyMinPx },
-  bodyText: { color: colors.ink900, fontSize: typography.bodyMinPx },
+  subtitle: { color: colors.sage600, fontSize: 14, fontWeight: '600' },
+  loadingBox: { paddingVertical: 44, alignItems: 'center', gap: 10 },
   warningCard: {
     backgroundColor: colors.statusWarningBg,
     borderColor: colors.gold500,
     borderWidth: 1,
-    borderRadius: radii.lg,
+    borderRadius: 18,
     padding: spacing.lg,
     gap: spacing.xs,
   },
@@ -165,42 +202,92 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ivory100,
     borderColor: colors.sage200,
     borderWidth: 1,
-    borderRadius: radii.lg,
-    padding: spacing.xl,
+    borderRadius: 20,
+    padding: 28,
     alignItems: 'center',
-    gap: spacing.md,
+    gap: 12,
+    marginTop: 8,
   },
-  emptyText: { color: colors.sage600, fontSize: typography.bodyMinPx, textAlign: 'center' },
+  emptyIconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: colors.sage200,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyTitle: { color: colors.ink900, fontSize: 19, fontWeight: '800', textAlign: 'center' },
+  emptyText: {
+    color: colors.sage600,
+    fontSize: 15,
+    lineHeight: 22,
+    textAlign: 'center',
+  },
+  emptyBtnStack: { width: '100%', gap: 10, marginTop: 6 },
+  emptyPrimaryBtn: {
+    width: '100%',
+    minHeight: 50,
+    backgroundColor: colors.forest700,
+    borderRadius: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: spacing.md,
+  },
+  emptySecondaryBtn: {
+    width: '100%',
+    minHeight: 48,
+    backgroundColor: colors.ivory50,
+    borderColor: colors.sage600,
+    borderWidth: 1,
+    borderRadius: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: spacing.md,
+  },
   card: {
     backgroundColor: colors.ivory100,
     borderColor: colors.sage200,
     borderWidth: 1,
-    borderRadius: radii.lg,
+    borderRadius: 18,
     padding: spacing.lg,
     gap: spacing.sm,
+    elevation: 1,
   },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm },
   leftCol: { flex: 1, gap: 2 },
   cardTitle: { color: colors.ink900, fontSize: 18, fontWeight: '800' },
-  captionText: { color: colors.sage600, fontSize: 15, fontVariant: ['tabular-nums'] },
+  captionText: { color: colors.sage600, fontSize: 14, fontVariant: ['tabular-nums'] },
+  priceText: {
+    color: colors.forest900,
+    fontSize: 19,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  priceUnit: { color: colors.sage600, fontSize: 14, fontWeight: '600' },
   iconBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: radii.md,
+    width: 44,
+    height: 44,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.gold500,
     backgroundColor: colors.gold100,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  actionRow: { flexDirection: 'row', gap: spacing.sm },
+  actionRow: { flexDirection: 'row', gap: spacing.sm, marginTop: 4 },
   primaryButton: {
     flex: 1,
     minHeight: touchTargets.mobileMinDp,
     backgroundColor: colors.forest700,
-    borderRadius: radii.md,
+    borderRadius: 12,
+    flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
+    gap: 6,
     paddingHorizontal: spacing.md,
   },
   primaryButtonText: { color: colors.ivory50, fontSize: 15, fontWeight: '700' },
@@ -210,10 +297,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ivory50,
     borderColor: colors.sage600,
     borderWidth: 1,
-    borderRadius: radii.md,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: spacing.md,
   },
   secondaryButtonText: { color: colors.ink900, fontSize: 15, fontWeight: '700' },
+  pressedScale: { transform: [{ scale: 0.98 }], opacity: 0.92 },
 });
