@@ -62,9 +62,11 @@ export function AppShell({ initialLang, children }: AppShellProps) {
   const [modeBusy, setModeBusy] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const notifRef = useRef<HTMLDivElement | null>(null);
   const accountRef = useRef<HTMLDivElement | null>(null);
+  const moreRef = useRef<HTMLDivElement | null>(null);
 
   const loadShellContext = useCallback(async () => {
     const supabase = createClient();
@@ -120,6 +122,9 @@ export function AppShell({ initialLang, children }: AppShellProps) {
 
   useEffect(() => {
     setLang(readCookieLang());
+    setMoreOpen(false);
+    setAccountOpen(false);
+    setNotifOpen(false);
     void loadShellContext();
   }, [loadShellContext, pathname]);
 
@@ -151,6 +156,9 @@ export function AppShell({ initialLang, children }: AppShellProps) {
       }
       if (accountRef.current && !accountRef.current.contains(target)) {
         setAccountOpen(false);
+      }
+      if (moreRef.current && !moreRef.current.contains(target)) {
+        setMoreOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -196,28 +204,36 @@ export function AppShell({ initialLang, children }: AppShellProps) {
     setUserName(null);
     setNotifications([]);
     setAccountOpen(false);
+    setMoreOpen(false);
     router.push('/');
     router.refresh();
   };
 
-  // Strict auth- and role-based desktop navigation links
+  // Strict auth- and role-based desktop navigation (max 4 primary links + optional Tools dropdown so navbar never overflows or scrolls)
   const navLinks: NavItem[] = [
     { href: '/', label: t(lang, 'tabHome'), icon: Home },
     { href: '/explore', label: t(lang, 'tabExplore'), icon: Compass },
   ];
 
+  const workspaceMenuLinks: NavItem[] = [];
+
   if (userId) {
     navLinks.push({ href: '/bookings', label: t(lang, 'tabBookings'), icon: CalendarCheck });
-    navLinks.push({ href: '/saved', label: t(lang, 'tabSaved'), icon: Bookmark });
 
-    if (role === 'owner' || role === 'admin') {
-      navLinks.push({ href: '/owner/equipment', label: t(lang, 'navOwnerHub'), icon: Tractor });
-    }
-    if (role === 'coordinator' || role === 'admin') {
-      navLinks.push({ href: '/coordinator', label: t(lang, 'navCoordinator'), icon: Users });
-    }
     if (role === 'admin') {
       navLinks.push({ href: '/admin', label: t(lang, 'navAdmin'), icon: ShieldCheck });
+      workspaceMenuLinks.push(
+        { href: '/coordinator', label: t(lang, 'navCoordinator'), icon: Users },
+        { href: '/owner/equipment', label: t(lang, 'navOwnerHub'), icon: Tractor },
+        { href: '/owner/bookings', label: t(lang, 'ownerBookingsTitle'), icon: CalendarCheck },
+        { href: '/saved', label: t(lang, 'tabSaved'), icon: Bookmark }
+      );
+    } else if (role === 'coordinator') {
+      navLinks.push({ href: '/coordinator', label: t(lang, 'navCoordinator'), icon: Users });
+    } else if (role === 'owner') {
+      navLinks.push({ href: '/owner/equipment', label: t(lang, 'navOwnerHub'), icon: Tractor });
+    } else {
+      navLinks.push({ href: '/saved', label: t(lang, 'tabSaved'), icon: Bookmark });
     }
   }
 
@@ -264,6 +280,8 @@ export function AppShell({ initialLang, children }: AppShellProps) {
   const isActive = (href: string) =>
     href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
 
+  const isWorkspaceActive = workspaceMenuLinks.some((item) => isActive(item.href));
+
   const roleBadgeLabel =
     role === 'admin'
       ? t(lang, 'navAdmin')
@@ -272,6 +290,9 @@ export function AppShell({ initialLang, children }: AppShellProps) {
         : role === 'owner'
           ? t(lang, 'roleOwner')
           : t(lang, 'roleFarmer');
+
+  const moreMenuLabel =
+    lang === 'gu' ? 'વધુ' : lang === 'hi' ? 'अधिक' : 'More';
 
   return (
     <div
@@ -287,8 +308,8 @@ export function AppShell({ initialLang, children }: AppShellProps) {
         }}
       >
         <div className="mx-auto max-w-[1280px] h-16 px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-4">
-          {/* Left: Brand + Single-Row Primary Nav */}
-          <div className="flex items-center gap-4 lg:gap-6 min-w-0">
+          {/* Left: Brand + Clean Non-Scrolling Primary Nav */}
+          <div className="flex items-center gap-3 lg:gap-5 min-w-0">
             <Link
               href="/"
               className="inline-flex items-center gap-2 whitespace-nowrap shrink-0 min-h-[44px]"
@@ -310,7 +331,7 @@ export function AppShell({ initialLang, children }: AppShellProps) {
             </Link>
 
             <nav
-              className="hidden md:flex items-center gap-1 overflow-x-auto"
+              className="hidden md:flex items-center gap-0.5 lg:gap-1"
               aria-label="Primary navigation"
             >
               {navLinks.map((item) => {
@@ -320,7 +341,7 @@ export function AppShell({ initialLang, children }: AppShellProps) {
                   <Link
                     key={item.href}
                     href={item.href}
-                    className="inline-flex items-center gap-1.5 h-10 px-3 rounded-lg text-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
+                    className="inline-flex items-center gap-1.5 h-10 px-2.5 lg:px-3 rounded-lg text-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
                     style={{
                       backgroundColor: active ? colors.forest700 : 'transparent',
                       color: active ? colors.gold100 : 'rgba(251, 249, 244, 0.88)',
@@ -331,6 +352,66 @@ export function AppShell({ initialLang, children }: AppShellProps) {
                   </Link>
                 );
               })}
+
+              {workspaceMenuLinks.length > 0 && (
+                <div className="relative" ref={moreRef}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen((open) => !open);
+                      setAccountOpen(false);
+                      setNotifOpen(false);
+                    }}
+                    aria-expanded={moreOpen}
+                    aria-haspopup="menu"
+                    className="inline-flex items-center gap-1.5 h-10 px-2.5 lg:px-3 rounded-lg text-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
+                    style={{
+                      backgroundColor:
+                        moreOpen || isWorkspaceActive ? colors.forest700 : 'transparent',
+                      color:
+                        moreOpen || isWorkspaceActive
+                          ? colors.gold100
+                          : 'rgba(251, 249, 244, 0.88)',
+                    }}
+                  >
+                    <span>{moreMenuLabel}</span>
+                    <ChevronDown className="w-3.5 h-3.5 opacity-85" aria-hidden="true" />
+                  </button>
+
+                  {moreOpen && (
+                    <div
+                      role="menu"
+                      className="absolute left-0 mt-2 w-56 rounded-xl border shadow-xl p-1.5 z-50 space-y-0.5"
+                      style={{
+                        backgroundColor: colors.ivory50,
+                        borderColor: colors.sage200,
+                        color: colors.ink900,
+                      }}
+                    >
+                      {workspaceMenuLinks.map((item) => {
+                        const active = isActive(item.href);
+                        const Icon = item.icon;
+                        return (
+                          <Link
+                            key={item.href}
+                            href={item.href}
+                            role="menuitem"
+                            onClick={() => setMoreOpen(false)}
+                            className="w-full min-h-[42px] px-3 rounded-lg flex items-center gap-2.5 text-sm font-semibold transition-colors"
+                            style={{
+                              backgroundColor: active ? colors.forest700 : 'transparent',
+                              color: active ? colors.ivory50 : colors.ink900,
+                            }}
+                          >
+                            <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            <span>{item.label}</span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </nav>
           </div>
 
@@ -363,6 +444,7 @@ export function AppShell({ initialLang, children }: AppShellProps) {
                     onClick={() => {
                       setNotifOpen((open) => !open);
                       setAccountOpen(false);
+                      setMoreOpen(false);
                     }}
                     aria-label={t(lang, 'notificationsTitle')}
                     aria-expanded={notifOpen}
@@ -447,6 +529,7 @@ export function AppShell({ initialLang, children }: AppShellProps) {
                     onClick={() => {
                       setAccountOpen((open) => !open);
                       setNotifOpen(false);
+                      setMoreOpen(false);
                     }}
                     aria-expanded={accountOpen}
                     aria-label="Account menu"
@@ -458,7 +541,7 @@ export function AppShell({ initialLang, children }: AppShellProps) {
                     }}
                   >
                     <User className="w-4 h-4 shrink-0" style={{ color: colors.gold500 }} aria-hidden="true" />
-                    <span className="hidden lg:inline max-w-[110px] truncate">{userName}</span>
+                    <span className="hidden xl:inline max-w-[120px] truncate">{userName}</span>
                     <ChevronDown className="w-3.5 h-3.5 opacity-80" aria-hidden="true" />
                   </button>
 
@@ -496,6 +579,18 @@ export function AppShell({ initialLang, children }: AppShellProps) {
                         </button>
                       )}
 
+                      {role !== 'farmer' && (
+                        <Link
+                          href="/saved"
+                          onClick={() => setAccountOpen(false)}
+                          className="w-full min-h-[42px] px-3 rounded-lg flex items-center gap-2 text-sm font-semibold"
+                          style={{ color: colors.ink900 }}
+                        >
+                          <Bookmark className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span>{t(lang, 'tabSaved')}</span>
+                        </Link>
+                      )}
+
                       {(role === 'owner' || role === 'admin') && (
                         <Link
                           href="/owner/bookings"
@@ -505,6 +600,18 @@ export function AppShell({ initialLang, children }: AppShellProps) {
                         >
                           <CalendarCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
                           <span>{t(lang, 'ownerBookingsTitle')}</span>
+                        </Link>
+                      )}
+
+                      {role === 'admin' && (
+                        <Link
+                          href="/admin"
+                          onClick={() => setAccountOpen(false)}
+                          className="w-full min-h-[42px] px-3 rounded-lg flex items-center gap-2 text-sm font-semibold"
+                          style={{ color: colors.ink900 }}
+                        >
+                          <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span>{t(lang, 'adminConsoleTitle')}</span>
                         </Link>
                       )}
 

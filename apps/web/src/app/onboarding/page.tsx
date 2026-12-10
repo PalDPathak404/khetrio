@@ -30,6 +30,7 @@ export default function OnboardingPage() {
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
   const [role, setRole] = useState<'farmer' | 'owner'>('farmer');
+  const [privilegedRole, setPrivilegedRole] = useState<'coordinator' | 'admin' | null>(null);
   const [fullName, setFullName] = useState('');
   const [village, setVillage] = useState('');
   const [taluka, setTaluka] = useState('');
@@ -77,8 +78,11 @@ export default function OnboardingPage() {
       ]);
 
       if (profile) {
-        if (profile.role === 'farmer' || profile.role === 'owner') {
+        if (profile.role === 'admin' || profile.role === 'coordinator') {
+          setPrivilegedRole(profile.role);
+        } else if (profile.role === 'farmer' || profile.role === 'owner') {
           setRole(profile.role);
+          setPrivilegedRole(null);
         }
         setFullName(profile.full_name ?? '');
         setVillage(profile.village ?? '');
@@ -136,7 +140,7 @@ export default function OnboardingPage() {
 
     const { error: profileError } = await supabase.from('profiles').upsert({
       id: userId,
-      role: parsed.data.role,
+      role: privilegedRole ?? parsed.data.role,
       full_name: parsed.data.full_name,
       village: parsed.data.village,
       taluka: parsed.data.taluka,
@@ -258,27 +262,51 @@ export default function OnboardingPage() {
 
             <fieldset className="space-y-2">
               <legend className="text-base font-semibold">{t(lang, 'roleLabel')}</legend>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {(['farmer', 'owner'] as const).map((option) => {
-                  const selected = role === option;
-                  return (
-                    <button
-                      key={option}
-                      type="button"
-                      onClick={() => setRole(option)}
-                      aria-pressed={selected}
-                      className="min-h-[48px] rounded-lg border px-4 py-3 text-left text-base font-semibold"
-                      style={{
-                        backgroundColor: selected ? colors.forest700 : colors.ivory50,
-                        borderColor: selected ? colors.forest700 : colors.sage600,
-                        color: selected ? colors.ivory50 : colors.ink900,
-                      }}
+              {privilegedRole ? (
+                <div
+                  className="min-h-[48px] rounded-lg border px-4 py-3 flex items-center justify-between gap-2 text-base font-semibold"
+                  style={{
+                    backgroundColor: colors.forest900,
+                    borderColor: colors.forest700,
+                    color: colors.ivory50,
+                  }}
+                >
+                  <span>
+                    {privilegedRole === 'admin' ? t(lang, 'navAdmin') : t(lang, 'navCoordinator')}
+                  </span>
+                  {privilegedRole === 'admin' && (
+                    <Link
+                      href="/admin"
+                      className="text-xs font-bold underline"
+                      style={{ color: colors.gold100 }}
                     >
-                      {option === 'farmer' ? t(lang, 'roleFarmer') : t(lang, 'roleOwner')}
-                    </button>
-                  );
-                })}
-              </div>
+                      {t(lang, 'adminConsoleTitle')}
+                    </Link>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {(['farmer', 'owner'] as const).map((option) => {
+                    const selected = role === option;
+                    return (
+                      <button
+                        key={option}
+                        type="button"
+                        onClick={() => setRole(option)}
+                        aria-pressed={selected}
+                        className="min-h-[48px] rounded-lg border px-4 py-3 text-left text-base font-semibold"
+                        style={{
+                          backgroundColor: selected ? colors.forest700 : colors.ivory50,
+                          borderColor: selected ? colors.forest700 : colors.sage600,
+                          color: selected ? colors.ivory50 : colors.ink900,
+                        }}
+                      >
+                        {option === 'farmer' ? t(lang, 'roleFarmer') : t(lang, 'roleOwner')}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </fieldset>
 
             <div>
