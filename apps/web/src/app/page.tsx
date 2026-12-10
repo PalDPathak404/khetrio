@@ -140,6 +140,24 @@ export default async function HomePage() {
 
               <div className="flex flex-wrap gap-3">
                 <Link
+                  href="/explore"
+                  className="min-h-[44px] inline-flex items-center rounded-lg px-4 py-2 text-base font-semibold"
+                  style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                >
+                  {t(lang, 'exploreTitle')}
+                </Link>
+                <Link
+                  href="/owner/equipment"
+                  className="min-h-[44px] inline-flex items-center rounded-lg border px-4 py-2 text-base font-semibold"
+                  style={{
+                    backgroundColor: colors.ivory50,
+                    borderColor: colors.forest700,
+                    color: colors.ink900,
+                  }}
+                >
+                  {t(lang, 'ownerEquipmentTitle')}
+                </Link>
+                <Link
                   href="/onboarding"
                   className="min-h-[44px] inline-flex items-center rounded-lg px-4 py-2 text-base font-semibold"
                   style={{ backgroundColor: colors.forest900, color: colors.ivory50 }}
@@ -157,9 +175,16 @@ export default async function HomePage() {
               <p className="text-base font-medium">{t(lang, 'notSignedIn')}</p>
               <div className="flex flex-wrap gap-3">
                 <Link
-                  href="/login"
+                  href="/explore"
                   className="min-h-[48px] inline-flex items-center rounded-lg px-5 py-3 text-base font-semibold"
                   style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                >
+                  {t(lang, 'exploreTitle')}
+                </Link>
+                <Link
+                  href="/login"
+                  className="min-h-[48px] inline-flex items-center rounded-lg px-5 py-3 text-base font-semibold"
+                  style={{ backgroundColor: colors.forest900, color: colors.ivory50 }}
                 >
                   {t(lang, 'signIn')}
                 </Link>

@@ -82,6 +82,23 @@ export default function HomeScreen() {
         )}
 
         <View style={styles.infoCard}>
+          <Pressable
+            onPress={() => router.push('/explore')}
+            accessibilityRole="button"
+            style={styles.primaryButton}
+          >
+            <Text style={styles.primaryButtonText}>{t(lang, 'exploreTitle')}</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => router.push('/owner-equipment')}
+            accessibilityRole="button"
+            style={styles.secondaryButton}
+          >
+            <Text style={styles.secondaryButtonText}>{t(lang, 'ownerEquipmentTitle')}</Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.infoCard}>
           {loading ? (
             <Text style={styles.bodyText}>Loading...</Text>
           ) : user ? (

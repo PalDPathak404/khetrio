@@ -1,0 +1,600 @@
+'use client';
+
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import Link from 'next/link';
+import {
+  GUJARAT_LOCATION_PRESETS,
+  equipmentCreateSchema,
+  formatPaiseToInr,
+  t,
+  type BlockReason,
+  type Equipment,
+  type EquipmentCategory,
+  type EquipmentCondition,
+  type PreferredLanguage,
+} from '@khetrio/shared';
+import { colors } from '@khetrio/ui-tokens';
+import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
+import { createClient } from '@/lib/supabase/client';
+import { isSupabaseConfigured } from '@/lib/supabase/env';
+
+function readCookieLang(): PreferredLanguage {
+  if (typeof document === 'undefined') return 'gu';
+  const match = document.cookie
+    .split('; ')
+    .find((row) => row.startsWith(`${LANGUAGE_COOKIE_NAME}=`));
+  return normalizeLanguage(match?.split('=')[1]);
+}
+
+export default function OwnerEquipmentPage() {
+  const configured = isSupabaseConfigured();
+  const [lang, setLang] = useState<PreferredLanguage>('gu');
+  const [loading, setLoading] = useState(true);
+  const [userId, setUserId] = useState<string | null>(null);
+  const [items, setItems] = useState<Equipment[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Add equipment form state
+  const [category, setCategory] = useState<EquipmentCategory>('rotavator');
+  const [title, setTitle] = useState('');
+  const [brandModel, setBrandModel] = useState('');
+  const [horsepower, setHorsepower] = useState('45');
+  const [condition, setCondition] = useState<EquipmentCondition>('good');
+  const [hourlyRateInr, setHourlyRateInr] = useState('900');
+  const [deliveryFeeInr, setDeliveryFeeInr] = useState('200');
+  const [presetId, setPresetId] = useState('shapar');
+  const [operatorIncluded, setOperatorIncluded] = useState(true);
+  const [fuelIncluded, setFuelIncluded] = useState(true);
+
+  // Quick availability block state
+  const [blockEquipId, setBlockEquipId] = useState<string>('');
+  const [blockReason, setBlockReason] = useState<BlockReason>('maintenance');
+  const [blockStart, setBlockStart] = useState('2026-12-20T06:00:00+05:30');
+  const [blockEnd, setBlockEnd] = useState('2026-12-20T12:00:00+05:30');
+
+  const loadOwnerEquipment = useCallback(async (uid: string) => {
+    const supabase = createClient();
+    if (!supabase) return;
+    const { data, error: fetchError } = await supabase
+      .from('equipment')
+      .select('*')
+      .eq('owner_id', uid)
+      .order('created_at', { ascending: false });
+
+    if (fetchError) {
+      setError(fetchError.message);
+      return;
+    }
+
+    const list = (data as Equipment[]) ?? [];
+    setItems(list);
+    if (list.length > 0 && !blockEquipId) {
+      setBlockEquipId(list[0]!.id);
+    }
+  }, [blockEquipId]);
+
+  useEffect(() => {
+    setLang(readCookieLang());
+    const supabase = createClient();
+    if (!supabase) {
+      setLoading(false);
+      return;
+    }
+
+    (async () => {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (user) {
+        setUserId(user.id);
+        await loadOwnerEquipment(user.id);
+      }
+      setLoading(false);
+    })();
+  }, [loadOwnerEquipment]);
+
+  const handleCreateEquipment = async (e: FormEvent) => {
+    e.preventDefault();
+    const supabase = createClient();
+    if (!supabase || !userId) return;
+
+    setError(null);
+    setNotice(null);
+
+    const preset =
+      GUJARAT_LOCATION_PRESETS.find((p) => p.id === presetId) ?? GUJARAT_LOCATION_PRESETS[0]!;
+
+    const parsed = equipmentCreateSchema.safeParse({
+      category,
+      title,
+      brand_model: brandModel,
+      horsepower: horsepower ? Number(horsepower) : null,
+      condition,
+      hourly_rate_paise: Math.round(Number(hourlyRateInr) * 100),
+      delivery_fee_paise: Math.round(Number(deliveryFeeInr || '0') * 100),
+      operator_included: operatorIncluded,
+      fuel_included: fuelIncluded,
+      service_radius_km: 20,
+      village: preset.village,
+      taluka: preset.taluka,
+      district: preset.district,
+      lat: preset.lat,
+      lng: preset.lng,
+    });
+
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? 'Invalid equipment details');
+      return;
+    }
+
+    setBusy(true);
+    const { error: insertError } = await supabase.from('equipment').insert({
+      owner_id: userId,
+      category: parsed.data.category,
+      title: parsed.data.title,
+      brand_model: parsed.data.brand_model,
+      horsepower: parsed.data.horsepower ?? null,
+      condition: parsed.data.condition,
+      hourly_rate_paise: parsed.data.hourly_rate_paise ?? null,
+      delivery_fee_paise: parsed.data.delivery_fee_paise,
+      operator_included: parsed.data.operator_included,
+      fuel_included: parsed.data.fuel_included,
+      service_radius_km: parsed.data.service_radius_km,
+      village: parsed.data.village,
+      taluka: parsed.data.taluka,
+      district: parsed.data.district,
+      location: `SRID=4326;POINT(${parsed.data.lng} ${parsed.data.lat})`,
+      availability_confirmed_at: new Date().toISOString(),
+    });
+    setBusy(false);
+
+    if (insertError) {
+      setError(insertError.message);
+      return;
+    }
+
+    setTitle('');
+    setBrandModel('');
+    setNotice('Equipment listing saved.');
+    await loadOwnerEquipment(userId);
+  };
+
+  const handleConfirmPulse = async (equipmentId: string) => {
+    const supabase = createClient();
+    if (!supabase || !userId) return;
+    setError(null);
+    setNotice(null);
+
+    const { error: updateError } = await supabase
+      .from('equipment')
+      .update({ availability_confirmed_at: new Date().toISOString() })
+      .eq('id', equipmentId);
+
+    if (updateError) {
+      setError(updateError.message);
+      return;
+    }
+    setNotice(t(lang, 'confirmedJustNow'));
+    await loadOwnerEquipment(userId);
+  };
+
+  const handleToggleActive = async (item: Equipment) => {
+    const supabase = createClient();
+    if (!supabase || !userId) return;
+    const { error: updateError } = await supabase
+      .from('equipment')
+      .update({ is_active: !item.is_active })
+      .eq('id', item.id);
+
+    if (updateError) {
+      setError(updateError.message);
+      return;
+    }
+    await loadOwnerEquipment(userId);
+  };
+
+  const handleAddBlock = async (e: FormEvent) => {
+    e.preventDefault();
+    const supabase = createClient();
+    if (!supabase || !blockEquipId) return;
+    setError(null);
+    setNotice(null);
+
+    const { error: blockError } = await supabase.from('availability_blocks').insert({
+      equipment_id: blockEquipId,
+      time_range: `[${blockStart},${blockEnd})`,
+      reason: blockReason,
+    });
+
+    if (blockError) {
+      setError(blockError.message);
+      return;
+    }
+    setNotice('Unavailable window added.');
+  };
+
+  return (
+    <main
+      className="min-h-screen px-4 py-8 sm:px-6"
+      style={{ backgroundColor: colors.ivory50, color: colors.ink900 }}
+    >
+      <div className="mx-auto max-w-4xl space-y-6">
+        <header
+          className="rounded-xl border p-6"
+          style={{
+            backgroundColor: colors.forest900,
+            borderColor: colors.forest700,
+            color: colors.ivory50,
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 className="text-2xl font-semibold sm:text-3xl">
+                {t(lang, 'ownerEquipmentTitle')}
+              </h1>
+              <p className="mt-1 text-base" style={{ color: colors.sage200 }}>
+                {t(lang, 'ownerEquipmentSubtitle')}
+              </p>
+            </div>
+            <Link
+              href="/"
+              className="min-h-[44px] inline-flex items-center rounded-lg border px-4 py-2 text-base font-medium"
+              style={{ borderColor: colors.sage600, color: colors.ivory50 }}
+            >
+              {t(lang, 'backHome')}
+            </Link>
+          </div>
+          <div className="mt-4">
+            <LanguageSwitcher currentLang={lang} onChange={setLang} />
+          </div>
+        </header>
+
+        {!configured ? (
+          <section
+            className="rounded-xl border p-6"
+            style={{
+              backgroundColor: colors.statusWarningBg,
+              borderColor: colors.gold500,
+              color: colors.statusWarning,
+            }}
+          >
+            <h2 className="text-lg font-semibold">{t(lang, 'supabaseNotConfiguredTitle')}</h2>
+            <p className="mt-2 text-base">{t(lang, 'supabaseNotConfiguredBody')}</p>
+          </section>
+        ) : loading ? (
+          <div
+            className="h-48 animate-pulse rounded-xl border"
+            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+          />
+        ) : !userId ? (
+          <section
+            className="rounded-xl border p-6 space-y-4"
+            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+          >
+            <p className="text-base">{t(lang, 'authRequiredNotice')}</p>
+            <Link
+              href="/login"
+              className="min-h-[48px] inline-flex items-center rounded-lg px-5 py-3 text-base font-semibold"
+              style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+            >
+              {t(lang, 'signIn')}
+            </Link>
+          </section>
+        ) : (
+          <>
+            {error && (
+              <p
+                role="alert"
+                className="rounded-xl p-4 text-base font-medium"
+                style={{ backgroundColor: colors.statusDangerBg, color: colors.statusDanger }}
+              >
+                {error}
+              </p>
+            )}
+            {notice && (
+              <p
+                role="status"
+                className="rounded-xl p-4 text-base font-medium"
+                style={{ backgroundColor: colors.statusSuccessBg, color: colors.statusSuccess }}
+              >
+                {notice}
+              </p>
+            )}
+
+            <section className="space-y-4">
+              {items.map((item) => (
+                <article
+                  key={item.id}
+                  className="rounded-xl border p-5 flex flex-wrap items-center justify-between gap-4"
+                  style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+                >
+                  <div>
+                    <h2 className="text-lg font-semibold">{item.title}</h2>
+                    <p className="text-base" style={{ color: colors.sage600 }}>
+                      {item.brand_model} · {formatPaiseToInr(item.hourly_rate_paise)}
+                      {t(lang, 'perHour')} · {item.is_active ? 'Active' : 'Paused'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-3">
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmPulse(item.id)}
+                      className="min-h-[44px] rounded-lg px-4 py-2 text-base font-semibold"
+                      style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                    >
+                      {t(lang, 'confirmAvailableNow')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleActive(item)}
+                      className="min-h-[44px] rounded-lg border px-4 py-2 text-base font-medium"
+                      style={{
+                        backgroundColor: colors.ivory50,
+                        borderColor: colors.sage600,
+                        color: colors.ink900,
+                      }}
+                    >
+                      {item.is_active ? 'Pause Listing' : 'Activate'}
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </section>
+
+            <form
+              onSubmit={handleCreateEquipment}
+              className="rounded-xl border p-6 space-y-4"
+              style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+            >
+              <h2 className="text-xl font-semibold">{t(lang, 'addEquipment')}</h2>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="eq-cat" className="block text-sm font-semibold">
+                    Category
+                  </label>
+                  <select
+                    id="eq-cat"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as EquipmentCategory)}
+                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                  >
+                    <option value="rotavator">rotavator</option>
+                    <option value="tractor">tractor</option>
+                    <option value="seed_drill">seed_drill</option>
+                    <option value="sprayer">sprayer</option>
+                    <option value="harvester">harvester</option>
+                    <option value="thresher">thresher</option>
+                    <option value="plough">plough</option>
+                    <option value="cultivator">cultivator</option>
+                    <option value="laser_leveler">laser_leveler</option>
+                    <option value="trailer">trailer</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="eq-loc" className="block text-sm font-semibold">
+                    Village / Taluka
+                  </label>
+                  <select
+                    id="eq-loc"
+                    value={presetId}
+                    onChange={(e) => setPresetId(e.target.value)}
+                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                  >
+                    {GUJARAT_LOCATION_PRESETS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.village}, {p.taluka}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="eq-title" className="block text-sm font-semibold">
+                    Listing Title
+                  </label>
+                  <input
+                    id="eq-title"
+                    required
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="Mahindra 575 DI + 6ft Rotavator"
+                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="eq-brand" className="block text-sm font-semibold">
+                    Brand &amp; Model
+                  </label>
+                  <input
+                    id="eq-brand"
+                    required
+                    value={brandModel}
+                    onChange={(e) => setBrandModel(e.target.value)}
+                    placeholder="Mahindra 575 DI XP Plus"
+                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="eq-hp" className="block text-sm font-semibold">
+                    Horsepower (HP)
+                  </label>
+                  <input
+                    id="eq-hp"
+                    type="number"
+                    value={horsepower}
+                    onChange={(e) => setHorsepower(e.target.value)}
+                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="eq-cond" className="block text-sm font-semibold">
+                    Condition
+                  </label>
+                  <select
+                    id="eq-cond"
+                    value={condition}
+                    onChange={(e) => setCondition(e.target.value as EquipmentCondition)}
+                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                  >
+                    <option value="excellent">excellent</option>
+                    <option value="good">good</option>
+                    <option value="fair">fair</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="eq-rate" className="block text-sm font-semibold">
+                    Hourly Rate (₹)
+                  </label>
+                  <input
+                    id="eq-rate"
+                    type="number"
+                    required
+                    value={hourlyRateInr}
+                    onChange={(e) => setHourlyRateInr(e.target.value)}
+                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="eq-del" className="block text-sm font-semibold">
+                    Delivery Fee (₹)
+                  </label>
+                  <input
+                    id="eq-del"
+                    type="number"
+                    value={deliveryFeeInr}
+                    onChange={(e) => setDeliveryFeeInr(e.target.value)}
+                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-6">
+                <label className="inline-flex items-center gap-2 text-base">
+                  <input
+                    type="checkbox"
+                    checked={operatorIncluded}
+                    onChange={(e) => setOperatorIncluded(e.target.checked)}
+                  />
+                  {t(lang, 'operatorIncluded')}
+                </label>
+                <label className="inline-flex items-center gap-2 text-base">
+                  <input
+                    type="checkbox"
+                    checked={fuelIncluded}
+                    onChange={(e) => setFuelIncluded(e.target.checked)}
+                  />
+                  {t(lang, 'fuelIncluded')}
+                </label>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-[48px] rounded-lg px-5 py-3 text-base font-semibold disabled:opacity-60"
+                style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+              >
+                {t(lang, 'addEquipment')}
+              </button>
+            </form>
+
+            {items.length > 0 && (
+              <form
+                onSubmit={handleAddBlock}
+                className="rounded-xl border p-6 space-y-4"
+                style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+              >
+                <h2 className="text-xl font-semibold">{t(lang, 'addBlock')}</h2>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="blk-eq" className="block text-sm font-semibold">
+                      Equipment
+                    </label>
+                    <select
+                      id="blk-eq"
+                      value={blockEquipId}
+                      onChange={(e) => setBlockEquipId(e.target.value)}
+                      className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                      style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                    >
+                      {items.map((it) => (
+                        <option key={it.id} value={it.id}>
+                          {it.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="blk-reason" className="block text-sm font-semibold">
+                      Reason
+                    </label>
+                    <select
+                      id="blk-reason"
+                      value={blockReason}
+                      onChange={(e) => setBlockReason(e.target.value as BlockReason)}
+                      className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                      style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                    >
+                      <option value="maintenance">maintenance</option>
+                      <option value="owner_personal_use">owner_personal_use</option>
+                      <option value="seasonal_off">seasonal_off</option>
+                      <option value="other">other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="blk-start" className="block text-sm font-semibold">
+                      Start (ISO)
+                    </label>
+                    <input
+                      id="blk-start"
+                      value={blockStart}
+                      onChange={(e) => setBlockStart(e.target.value)}
+                      className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                      style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="blk-end" className="block text-sm font-semibold">
+                      End (ISO)
+                    </label>
+                    <input
+                      id="blk-end"
+                      value={blockEnd}
+                      onChange={(e) => setBlockEnd(e.target.value)}
+                      className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                      style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  className="min-h-[48px] rounded-lg px-5 py-3 text-base font-semibold"
+                  style={{ backgroundColor: colors.forest900, color: colors.ivory50 }}
+                >
+                  {t(lang, 'addBlock')}
+                </button>
+              </form>
+            )}
+          </>
+        )}
+      </div>
+    </main>
+  );
+}
+
