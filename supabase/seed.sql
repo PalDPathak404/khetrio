@@ -165,5 +165,21 @@ VALUES
   )
 ON CONFLICT (id) DO NOTHING;
 
+-- 7. Advance booking_code_seq past seeded KHT-* codes
+SELECT setval(
+  'public.booking_code_seq',
+  GREATEST(
+    100000,
+    COALESCE(
+      (
+        SELECT MAX((regexp_match(booking_code, '^KHT-([0-9]+)$'))[1]::bigint)
+        FROM public.bookings
+      ),
+      100000
+    )
+  ),
+  true
+);
+
 COMMIT;
 

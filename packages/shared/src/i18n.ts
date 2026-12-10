@@ -146,8 +146,6 @@ const EN_DICT = {
   khetClusterPreviewTitle: 'KhetCluster Voluntary Neighborhood Preview',
   khetClusterPreviewBody:
     'Proposed feature: neighboring pending requests in the same village can coordinate mobilization while every farmer retains individual consent and booking control.',
-  demoGuideTitle: 'Hackathon Live Demo Guide',
-  demoGuideToggle: 'Toggle Demo Guide',
 } as const;
 
 export type TranslationKey = keyof typeof EN_DICT;
@@ -292,8 +290,6 @@ const GU_DICT: Record<TranslationKey, string> = {
   khetClusterPreviewTitle: 'KhetCluster સ્વૈચ્છિક ગામ સંકલન (પૂર્વાવલોકન)',
   khetClusterPreviewBody:
     'પ્રસ્તાવિત સુવિધા: એક જ ગામની નજીકની વિનંતીઓ સાથે આવવા-જવાનો ખર્ચ વહેંચી શકે છે, જ્યાં દરેક ખેડૂતની વ્યક્તિગત સંમતિ અકબંધ રહે છે.',
-  demoGuideTitle: 'હેકાથોન લાઇવ ડેમો માર્ગદર્શિકા',
-  demoGuideToggle: 'ડેમો ગાઇડ જુઓ/છુપાવો',
 };
 
 const HI_DICT: Record<TranslationKey, string> = {
@@ -436,8 +432,6 @@ const HI_DICT: Record<TranslationKey, string> = {
   khetClusterPreviewTitle: 'KhetCluster स्वैच्छिक पड़ोस पूर्वावलोकन',
   khetClusterPreviewBody:
     'प्रस्तावित सुविधा: एक ही गाँव के नज़दीकी अनुरोध यात्रा खर्च साझा कर सकते हैं, जिसमें हर किसान की व्यक्तिगत सहमति सुरक्षित रहती है।',
-  demoGuideTitle: 'हैकथॉन लाइव डेमो गाइड',
-  demoGuideToggle: 'डेमो गाइड दिखाएँ/छिपाएँ',
 };
 
 const DICTIONARIES: Readonly<Record<PreferredLanguage, Record<TranslationKey, string>>> = {
