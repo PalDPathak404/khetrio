@@ -46,6 +46,57 @@ jobs:
       - name: Install monorepo dependencies (hoisted for React Native / Gradle)
         run: pnpm install --no-frozen-lockfile --config.node-linker=hoisted
 
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure Maven Central mirror (prevents HTTP 429 rate limits)
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat << 'EOF' > "$HOME/.gradle/init.d/maven-mirror.gradle"
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+          def gcsCentral = "https://maven-central.storage-download.googleapis.com/maven2"
+
+          beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  maven { url = gcsCentral }
+                  all { repo ->
+                      if (repo instanceof MavenArtifactRepository && repo.url != null) {
+                          def u = repo.url.toString()
+                          if (u.startsWith("https://repo.maven.apache.org/maven2") || u.startsWith("https://repo1.maven.org/maven2")) {
+                              repo.setUrl(gcsCentral)
+                          }
+                      }
+                  }
+              }
+          }
+
+          allprojects {
+              buildscript.repositories {
+                  maven { url = gcsCentral }
+                  all { repo ->
+                      if (repo instanceof MavenArtifactRepository && repo.url != null) {
+                          def u = repo.url.toString()
+                          if (u.startsWith("https://repo.maven.apache.org/maven2") || u.startsWith("https://repo1.maven.org/maven2")) {
+                              repo.setUrl(gcsCentral)
+                          }
+                      }
+                  }
+              }
+              repositories {
+                  maven { url = gcsCentral }
+                  all { repo ->
+                      if (repo instanceof MavenArtifactRepository && repo.url != null) {
+                          def u = repo.url.toString()
+                          if (u.startsWith("https://repo.maven.apache.org/maven2") || u.startsWith("https://repo1.maven.org/maven2")) {
+                              repo.setUrl(gcsCentral)
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+
       - name: Generate native Android project with Expo Prebuild
         working-directory: apps/mobile
         env:
@@ -61,7 +112,17 @@ jobs:
           NODE_ENV: production
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          for attempt in 1 2 3; do
+            echo "Gradle build attempt $attempt/3..."
+            if ./gradlew assembleRelease --no-daemon --max-workers=2; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Build failed on attempt $attempt, retrying in 15s..."
+              sleep 15
+            fi
+          done
+          exit 1
 
       - name: Prepare khetrio.apk artifact
         run: |
