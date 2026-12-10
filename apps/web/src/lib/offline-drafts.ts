@@ -19,8 +19,13 @@ export function saveOfflineDraft(draft: OfflineBookingDraft): OfflineBookingDraf
     (d) => d.idempotency_key !== draft.idempotency_key
   );
   const next = [draft, ...existing];
-  if (typeof window !== 'undefined') {
+  if (typeof window === 'undefined') {
+    throw new Error('OFFLINE_DRAFT_STORAGE_UNAVAILABLE');
+  }
+  try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    throw new Error('OFFLINE_DRAFT_STORAGE_UNAVAILABLE');
   }
   return next;
 }

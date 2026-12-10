@@ -111,9 +111,41 @@ export interface EquipmentListingItem {
   equipment_verified_at: string | null;
   availability_confirmed_at: string | null;
   distance_km: number;
-  is_available_for_window: boolean;
+  is_available_for_window: boolean | null;
   lat?: number;
   lng?: number;
+}
+
+/** Returns an ISO date input value for a day relative to India's local calendar. */
+export function getIndiaDateInputValue(daysFromToday = 0, now = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const year = Number(parts.find((part) => part.type === 'year')?.value);
+  const month = Number(parts.find((part) => part.type === 'month')?.value);
+  const day = Number(parts.find((part) => part.type === 'day')?.value);
+  const date = new Date(Date.UTC(year, month - 1, day + daysFromToday));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+}
+
+/** Builds a Postgres tstzrange for a local Gujarat date and 24-hour time inputs. */
+export function buildIndiaTimeRange(date: string, start: string, end: string, nowMs = Date.now()): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(start) || !/^\d{2}:\d{2}$/.test(end)) return null;
+  const [year, month, day] = date.split('-').map(Number);
+  const normalizedDate = new Date(Date.UTC(year!, month! - 1, day!));
+  const isValidDate = normalizedDate.getUTCFullYear() === year && normalizedDate.getUTCMonth() === month! - 1 && normalizedDate.getUTCDate() === day;
+  const [startHour, startMinute] = start.split(':').map(Number);
+  const [endHour, endMinute] = end.split(':').map(Number);
+  if (!isValidDate || startHour! > 23 || endHour! > 23 || startMinute! > 59 || endMinute! > 59) return null;
+  const startIso = `${date}T${start}:00+05:30`;
+  const endIso = `${date}T${end}:00+05:30`;
+  const startMs = Date.parse(startIso);
+  const endMs = Date.parse(endIso);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs || startMs <= nowMs) return null;
+  return `[${startIso},${endIso})`;
 }
 
 export const DEMO_EQUIPMENT_CATALOG: readonly EquipmentListingItem[] = [

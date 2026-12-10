@@ -5,10 +5,12 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
   DEMO_EQUIPMENT_CATALOG,
+  buildIndiaTimeRange,
   bookingRequestInputSchema,
   calculateAllInPricePaise,
   formatPaiseToInr,
   generateIdempotencyKey,
+  getIndiaDateInputValue,
   t,
   type Equipment,
   type OfflineBookingDraft,
@@ -38,10 +40,13 @@ export default function BookEquipmentPage() {
 
   const [lang, setLang] = useState<PreferredLanguage>('gu');
   const [equipment, setEquipment] = useState<Equipment | null>(null);
+  const [usingDemoData, setUsingDemoData] = useState(!configured);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [farmerId, setFarmerId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [pricingUnit, setPricingUnit] = useState<PricingUnit>('hourly');
   const [quantity, setQuantity] = useState('3');
-  const [dateStr, setDateStr] = useState('2026-12-22');
+  const [dateStr, setDateStr] = useState(() => getIndiaDateInputValue(1));
   const [startTime, setStartTime] = useState('08:00');
   const [endTime, setEndTime] = useState('11:00');
   const [deliveryRequired, setDeliveryRequired] = useState(true);
@@ -51,12 +56,22 @@ export default function BookEquipmentPage() {
   const [idempotencyKey] = useState(() => generateIdempotencyKey());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [savedDraft, setSavedDraft] = useState<OfflineBookingDraft | null>(null);
 
   useEffect(() => {
     setLang(readCookieLang());
+    const params = new URLSearchParams(window.location.search);
+    const requestedDate = params.get('date');
+    const requestedStart = params.get('start');
+    const requestedEnd = params.get('end');
+    if (requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) setDateStr(requestedDate);
+    if (requestedStart && /^\d{2}:\d{2}$/.test(requestedStart)) setStartTime(requestedStart);
+    if (requestedEnd && /^\d{2}:\d{2}$/.test(requestedEnd)) setEndTime(requestedEnd);
     const supabase = createClient();
     const fallback = DEMO_EQUIPMENT_CATALOG.find((item) => item.id === equipmentId);
+
+    void supabase?.auth.getSession().then(({ data }) => setFarmerId(data.session?.user.id ?? null));
 
     if (!supabase) {
       if (fallback) {
@@ -66,13 +81,14 @@ export default function BookEquipmentPage() {
           created_at: '2026-12-01T10:00:00Z',
           updated_at: '2026-12-10T05:00:00Z',
         });
+        setUsingDemoData(true);
       }
       setLoading(false);
       return;
     }
 
     (async () => {
-      const { data } = await supabase
+      const { data, error: fetchError } = await supabase
         .from('equipment')
         .select('*')
         .eq('id', equipmentId)
@@ -80,6 +96,7 @@ export default function BookEquipmentPage() {
 
       if (data) {
         setEquipment(data as Equipment);
+        setUsingDemoData(false);
       } else if (fallback) {
         setEquipment({
           ...fallback,
@@ -87,10 +104,31 @@ export default function BookEquipmentPage() {
           created_at: '2026-12-01T10:00:00Z',
           updated_at: '2026-12-10T05:00:00Z',
         });
+        setUsingDemoData(true);
       }
+      if (fetchError) setLoadError(fetchError.message);
       setLoading(false);
     })();
   }, [equipmentId]);
+
+  useEffect(() => {
+    if (!equipment) return;
+    const currentRate = pricingUnit === 'hourly'
+      ? equipment.hourly_rate_paise
+      : pricingUnit === 'daily'
+        ? equipment.daily_rate_paise
+        : equipment.per_acre_rate_paise;
+    if (!currentRate) {
+      const firstAvailable: PricingUnit = equipment.hourly_rate_paise
+        ? 'hourly'
+        : equipment.daily_rate_paise
+          ? 'daily'
+          : 'per_acre';
+      setPricingUnit(firstAvailable);
+    }
+  }, [equipment, pricingUnit]);
+
+  const requestedTimeRange = buildIndiaTimeRange(dateStr, startTime, endTime);
 
   const unitRatePaise = useMemo(() => {
     if (!equipment) return 0;
@@ -116,9 +154,10 @@ export default function BookEquipmentPage() {
   }, [equipment, pricingUnit, unitRatePaise, quantity, deliveryRequired]);
 
   const buildDraftPayload = (): OfflineBookingDraft | null => {
-    if (!equipment || !breakdown) return null;
+    if (!equipment || !breakdown || !requestedTimeRange) return null;
     return {
       idempotency_key: idempotencyKey,
+      farmer_id: farmerId,
       equipment_id: equipment.id,
       equipment_title: equipment.title,
       start_iso: `${dateStr}T${startTime}:00+05:30`,
@@ -137,13 +176,19 @@ export default function BookEquipmentPage() {
 
   const handleSaveDraft = () => {
     setError(null);
+    setNotice(null);
     const draft = buildDraftPayload();
     if (!draft) {
-      setError('Select a valid pricing unit and quantity first.');
+      setError(!requestedTimeRange ? t(lang, 'invalidSearchWindow') : 'Select a valid pricing unit and quantity first.');
       return;
     }
-    saveOfflineDraft(draft);
-    setSavedDraft(draft);
+    try {
+      saveOfflineDraft(draft);
+      setSavedDraft(draft);
+      setNotice(t(lang, 'offlineDraftSaved'));
+    } catch {
+      setError(t(lang, 'offlineDraftStorageError'));
+    }
   };
 
   const submitDraftToServer = async (draft: OfflineBookingDraft) => {
@@ -167,8 +212,13 @@ export default function BookEquipmentPage() {
 
     const supabase = createClient();
     if (!supabase || (typeof navigator !== 'undefined' && !navigator.onLine)) {
-      saveOfflineDraft(draft);
-      setSavedDraft(draft);
+      try {
+        saveOfflineDraft(draft);
+        setSavedDraft(draft);
+        setNotice(t(lang, 'offlineDraftSaved'));
+      } catch {
+        setError(t(lang, 'offlineDraftStorageError'));
+      }
       return;
     }
 
@@ -193,7 +243,11 @@ export default function BookEquipmentPage() {
     setBusy(false);
 
     if (rpcError) {
-      setError(rpcError.message);
+      setError(rpcError.message.includes('EQUIPMENT_BLOCKED_FOR_WINDOW') || rpcError.message.includes('SLOT_ALREADY_BOOKED')
+        ? t(lang, 'unavailableWindowError')
+        : rpcError.message.includes('BOOKING_START_MUST_BE_FUTURE')
+          ? t(lang, 'invalidSearchWindow')
+          : rpcError.message);
       return;
     }
 
@@ -206,7 +260,7 @@ export default function BookEquipmentPage() {
     e.preventDefault();
     const draft = buildDraftPayload();
     if (!draft) {
-      setError('Select a valid pricing unit and quantity first.');
+      setError(!requestedTimeRange ? t(lang, 'invalidSearchWindow') : 'Select a valid pricing unit and quantity first.');
       return;
     }
     await submitDraftToServer(draft);
@@ -248,7 +302,7 @@ export default function BookEquipmentPage() {
           </div>
         </header>
 
-        {!configured && (
+        {usingDemoData && (
           <div
             className="rounded-xl border p-4 text-base font-medium"
             style={{
@@ -260,6 +314,9 @@ export default function BookEquipmentPage() {
             {t(lang, 'demoDataBanner')}
           </div>
         )}
+
+        {loadError && <p role="alert" className="rounded-xl border p-4 text-base" style={{ backgroundColor: colors.statusWarningBg, borderColor: colors.gold500, color: colors.statusWarning }}>{loadError}</p>}
+        {notice && <p role="status" className="rounded-xl p-4 text-base font-medium" style={{ backgroundColor: colors.statusSuccessBg, color: colors.statusSuccess }}>{notice}</p>}
 
         {savedDraft && (
           <div
@@ -303,7 +360,7 @@ export default function BookEquipmentPage() {
             style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
           />
         ) : !equipment ? (
-          <p className="text-base">Equipment not found.</p>
+          <p className="text-base">{t(lang, 'equipmentNotFound')}</p>
         ) : (
           <form
             onSubmit={handleSubmit}
@@ -319,16 +376,18 @@ export default function BookEquipmentPage() {
                 {error}
               </p>
             )}
+            {!requestedTimeRange && <p role="alert" className="text-base font-medium" style={{ color: colors.statusDanger }}>{t(lang, 'invalidSearchWindow')}</p>}
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
-                <label htmlFor="bk-date" className="block text-sm font-semibold">
-                  Date
+                  <label htmlFor="bk-date" className="block text-sm font-semibold">
+                  {t(lang, 'searchWindowLabel')}
                 </label>
                 <input
                   id="bk-date"
                   type="date"
                   required
+                  min={getIndiaDateInputValue()}
                   value={dateStr}
                   onChange={(e) => setDateStr(e.target.value)}
                   className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
@@ -336,8 +395,8 @@ export default function BookEquipmentPage() {
                 />
               </div>
               <div>
-                <label htmlFor="bk-start" className="block text-sm font-semibold">
-                  Start Time
+                  <label htmlFor="bk-start" className="block text-sm font-semibold">
+                  {t(lang, 'searchStartTime')}
                 </label>
                 <input
                   id="bk-start"
@@ -350,8 +409,8 @@ export default function BookEquipmentPage() {
                 />
               </div>
               <div>
-                <label htmlFor="bk-end" className="block text-sm font-semibold">
-                  End Time
+                  <label htmlFor="bk-end" className="block text-sm font-semibold">
+                  {t(lang, 'searchEndTime')}
                 </label>
                 <input
                   id="bk-end"
@@ -379,17 +438,17 @@ export default function BookEquipmentPage() {
                 >
                   {equipment.hourly_rate_paise ? (
                     <option value="hourly">
-                      Hourly ({formatPaiseToInr(equipment.hourly_rate_paise)})
+                      {t(lang, 'pricingHourly')} ({formatPaiseToInr(equipment.hourly_rate_paise)})
                     </option>
                   ) : null}
                   {equipment.daily_rate_paise ? (
                     <option value="daily">
-                      Daily ({formatPaiseToInr(equipment.daily_rate_paise)})
+                      {t(lang, 'pricingDaily')} ({formatPaiseToInr(equipment.daily_rate_paise)})
                     </option>
                   ) : null}
                   {equipment.per_acre_rate_paise ? (
                     <option value="per_acre">
-                      Per Acre ({formatPaiseToInr(equipment.per_acre_rate_paise)})
+                      {t(lang, 'pricingPerAcre')} ({formatPaiseToInr(equipment.per_acre_rate_paise)})
                     </option>
                   ) : null}
                 </select>
@@ -488,27 +547,33 @@ export default function BookEquipmentPage() {
               </div>
             )}
 
-            <div className="flex flex-wrap gap-3">
-              <button
-                type="submit"
-                disabled={busy}
-                className="min-h-[48px] flex-1 rounded-lg px-5 py-3 text-base font-semibold disabled:opacity-60"
-                style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
-              >
-                {t(lang, 'submitBookingRequest')}
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveDraft}
-                className="min-h-[48px] rounded-lg border px-4 py-3 text-base font-medium"
-                style={{
-                  backgroundColor: colors.ivory50,
-                  borderColor: colors.sage600,
-                  color: colors.ink900,
-                }}
-              >
-                {t(lang, 'saveOfflineDraft')}
-              </button>
+            <div className="booking-submit-bar">
+              <div className="booking-submit-total">
+                <span>{t(lang, 'totalAllInLabel')}</span>
+                <strong>{breakdown ? formatPaiseToInr(breakdown.all_in_price_paise) : '—'}</strong>
+              </div>
+              <div className="booking-submit-actions">
+                <button
+                  type="submit"
+                  disabled={busy || !requestedTimeRange}
+                  className="min-h-[48px] flex-1 rounded-lg px-5 py-3 text-base font-semibold disabled:opacity-60"
+                  style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                >
+                  {busy ? t(lang, 'sendingRequest') : t(lang, 'submitBookingRequest')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveDraft}
+                  className="min-h-[48px] rounded-lg border px-4 py-3 text-base font-medium"
+                  style={{
+                    backgroundColor: colors.ivory50,
+                    borderColor: colors.sage600,
+                    color: colors.ink900,
+                  }}
+                >
+                  {t(lang, 'saveOfflineDraft')}
+                </button>
+              </div>
             </div>
           </form>
         )}

@@ -7,7 +7,9 @@ import {
   FARMWORK_OPERATIONS,
   GUJARAT_LOCATION_PRESETS,
   calculateHaversineKm,
+  buildIndiaTimeRange,
   formatPaiseToInr,
+  getIndiaDateInputValue,
   getAvailabilityPulseStatus,
   getLowestRatePaise,
   t,
@@ -15,6 +17,7 @@ import {
   type EquipmentListingItem,
   type FarmWorkOperation,
   type PreferredLanguage,
+  type TranslationKey,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
@@ -47,6 +50,31 @@ function readCookieLang(): PreferredLanguage {
   return normalizeLanguage(match?.split('=')[1]);
 }
 
+const CATEGORY_TRANSLATION_KEYS: Record<EquipmentCategory, TranslationKey> = {
+  tractor: 'categoryTractor',
+  rotavator: 'categoryRotavator',
+  cultivator: 'categoryCultivator',
+  plough: 'categoryPlough',
+  seed_drill: 'categorySeedDrill',
+  sprayer: 'categorySprayer',
+  harvester: 'categoryHarvester',
+  thresher: 'categoryThresher',
+  laser_leveler: 'categoryLaserLeveler',
+  trailer: 'categoryTrailer',
+};
+
+function getCategoryLabel(lang: PreferredLanguage, category: EquipmentCategory): string {
+  return t(lang, CATEGORY_TRANSLATION_KEYS[category]);
+}
+
+function getConditionLabel(lang: PreferredLanguage, condition: EquipmentListingItem['condition']): string {
+  switch (condition) {
+    case 'excellent': return t(lang, 'conditionExcellent');
+    case 'good': return t(lang, 'conditionGood');
+    case 'fair': return t(lang, 'conditionFair');
+  }
+}
+
 function getOperationLabel(lang: PreferredLanguage, op: FarmWorkOperation): string {
   switch (op) {
     case 'ploughing':
@@ -71,6 +99,9 @@ export default function ExplorePage() {
   const [lang, setLang] = useState<PreferredLanguage>('gu');
   const [presetId, setPresetId] = useState<string>('ribda');
   const [radiusKm, setRadiusKm] = useState<number>(25);
+  const [dateStr, setDateStr] = useState(() => getIndiaDateInputValue(1));
+  const [startTime, setStartTime] = useState('08:00');
+  const [endTime, setEndTime] = useState('11:00');
   const [operation, setOperation] = useState<FarmWorkOperation | 'all'>('all');
   const [category, setCategory] = useState<EquipmentCategory | 'all'>('all');
   const [sortMode, setSortMode] = useState<SortMode>('nearest');
@@ -83,18 +114,37 @@ export default function ExplorePage() {
     setLang(readCookieLang());
   }, []);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const requestedPreset = params.get('preset');
+    const requestedOperation = params.get('operation');
+    if (requestedPreset && GUJARAT_LOCATION_PRESETS.some((preset) => preset.id === requestedPreset)) setPresetId(requestedPreset);
+    if (requestedOperation && FARMWORK_OPERATIONS.some((item) => item.id === requestedOperation)) setOperation(requestedOperation as FarmWorkOperation);
+  }, []);
+
   const selectedPreset = useMemo(
     () =>
       GUJARAT_LOCATION_PRESETS.find((p) => p.id === presetId) ?? GUJARAT_LOCATION_PRESETS[0]!,
     [presetId]
   );
+  const requestedTimeRange = useMemo(
+    () => buildIndiaTimeRange(dateStr, startTime, endTime),
+    [dateStr, startTime, endTime]
+  );
 
   useEffect(() => {
     let active = true;
 
+    if (!requestedTimeRange) {
+      setItems([]);
+      setLoading(false);
+      return () => { active = false; };
+    }
+
     const loadFallback = () => {
       const computed = DEMO_EQUIPMENT_CATALOG.map((item) => ({
         ...item,
+        is_available_for_window: null,
         distance_km:
           item.lat !== undefined && item.lng !== undefined
             ? Number(
@@ -132,6 +182,7 @@ export default function ExplorePage() {
         p_lng: selectedPreset.lng,
         p_radius_km: radiusKm,
         p_category: category === 'all' ? null : category,
+        p_requested_range: requestedTimeRange,
       });
 
       if (!active) return;
@@ -150,7 +201,7 @@ export default function ExplorePage() {
     return () => {
       active = false;
     };
-  }, [selectedPreset, radiusKm, category]);
+  }, [selectedPreset, radiusKm, category, requestedTimeRange]);
 
   const filteredItems = useMemo(() => {
     const opDef =
@@ -163,6 +214,10 @@ export default function ExplorePage() {
     });
 
     return [...list].sort((a, b) => {
+      if (a.is_available_for_window !== b.is_available_for_window) {
+        if (a.is_available_for_window === true) return -1;
+        if (b.is_available_for_window === true) return 1;
+      }
       if (sortMode === 'lowest_rate') {
         return getLowestRatePaise(a) - getLowestRatePaise(b);
       }
@@ -175,7 +230,7 @@ export default function ExplorePage() {
       className="min-h-screen px-4 py-8 sm:px-6"
       style={{ backgroundColor: colors.ivory50, color: colors.ink900 }}
     >
-      <div className="mx-auto max-w-5xl space-y-6">
+      <div className="mx-auto max-w-6xl space-y-6">
         <header
           className="rounded-xl border p-6"
           style={{
@@ -245,7 +300,19 @@ export default function ExplorePage() {
           className="rounded-xl border p-5 space-y-5"
           style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
         >
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label htmlFor="search-date" className="block text-sm font-semibold">{t(lang, 'searchWindowLabel')}</label>
+              <input id="search-date" type="date" min={getIndiaDateInputValue()} value={dateStr} onChange={(event) => setDateStr(event.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base" style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }} />
+            </div>
+            <div>
+              <label htmlFor="search-start" className="block text-sm font-semibold">{t(lang, 'searchStartTime')}</label>
+              <input id="search-start" type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base" style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }} />
+            </div>
+            <div>
+              <label htmlFor="search-end" className="block text-sm font-semibold">{t(lang, 'searchEndTime')}</label>
+              <input id="search-end" type="time" value={endTime} onChange={(event) => setEndTime(event.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base" style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }} />
+            </div>
             <div>
               <label htmlFor="preset-select" className="block text-sm font-semibold">
                 {t(lang, 'locationPresetLabel')}
@@ -286,7 +353,7 @@ export default function ExplorePage() {
 
             <div>
               <label htmlFor="category-select" className="block text-sm font-semibold">
-                Category
+                {t(lang, 'equipmentCategory')}
               </label>
               <select
                 id="category-select"
@@ -298,7 +365,7 @@ export default function ExplorePage() {
                 <option value="all">{t(lang, 'allOperations')}</option>
                 {CATEGORY_OPTIONS.map((cat) => (
                   <option key={cat} value={cat}>
-                    {cat.replace('_', ' ')}
+                    {getCategoryLabel(lang, cat)}
                   </option>
                 ))}
               </select>
@@ -323,7 +390,7 @@ export default function ExplorePage() {
 
           <div>
             <p className="text-sm font-semibold" style={{ color: colors.sage600 }}>
-              {t(lang, 'farmWorkTitle')}
+              {t(lang, 'filterByTask')}
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
               <button
@@ -359,6 +426,10 @@ export default function ExplorePage() {
             </div>
           </div>
         </section>
+
+        {!requestedTimeRange && <p role="alert" className="rounded-lg p-3 text-base font-medium" style={{ backgroundColor: colors.statusDangerBg, color: colors.statusDanger }}>{t(lang, 'invalidSearchWindow')}</p>}
+
+        <div className="results-heading"><h2>{t(lang, 'exploreTitle')}</h2><p>{loading ? '…' : filteredItems.length} {t(lang, 'machinesFound')}</p></div>
 
         {loading ? (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -399,26 +470,26 @@ export default function ExplorePage() {
               return (
                 <article
                   key={item.id}
-                  className="rounded-xl border p-5 flex flex-col justify-between gap-4"
+                  className="listing-card"
                   style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
                 >
-                  <div className="space-y-3">
+                  <div className="listing-stamp" aria-hidden="true">
+                    <span>{getCategoryLabel(lang, item.category)}</span>
+                    <strong>{item.horsepower ? `${item.horsepower} HP` : item.condition === 'excellent' ? 'A+' : 'A'}</strong>
+                    <small>{item.village}</small>
+                  </div>
+                  <div className="listing-content space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span
                         className="rounded-full px-3 py-1 text-xs font-semibold uppercase"
                         style={{
-                          backgroundColor:
-                            pulse.status === 'fresh'
-                              ? colors.statusSuccessBg
-                              : colors.statusWarningBg,
-                          color:
-                            pulse.status === 'fresh'
-                              ? colors.statusSuccess
-                              : colors.statusWarning,
+                          backgroundColor: item.is_available_for_window === true ? colors.statusSuccessBg : item.is_available_for_window === false ? colors.statusDangerBg : colors.statusWarningBg,
+                          color: item.is_available_for_window === true ? colors.statusSuccess : item.is_available_for_window === false ? colors.statusDanger : colors.statusWarning,
                         }}
                       >
-                        {pulseLabel}
+                        {item.is_available_for_window === true ? t(lang, 'availableForWindow') : item.is_available_for_window === false ? t(lang, 'busyForWindow') : t(lang, 'confirmWindow')}
                       </span>
+                      <span className="text-xs font-medium" style={{ color: colors.sage600 }}>{pulseLabel}</span>
                       <span className="text-sm font-semibold" style={{ color: colors.sage600 }}>
                         {item.distance_km.toFixed(1)} km · {item.village}
                       </span>
@@ -428,7 +499,7 @@ export default function ExplorePage() {
                       <h2 className="text-xl font-semibold">{item.title}</h2>
                       <p className="text-base" style={{ color: colors.sage600 }}>
                         {item.brand_model}
-                        {item.horsepower ? ` · ${item.horsepower} HP` : ''} · {item.condition}
+                        {item.horsepower ? ` · ${item.horsepower} HP` : ''} · {getConditionLabel(lang, item.condition)}
                       </p>
                     </div>
 
@@ -505,8 +576,8 @@ export default function ExplorePage() {
                   </div>
 
                   <Link
-                    href={`/equipment/${item.id}`}
-                    className="min-h-[48px] inline-flex items-center justify-center rounded-lg px-4 py-3 text-base font-semibold"
+                  href={`/equipment/${item.id}?date=${dateStr}&start=${startTime}&end=${endTime}`}
+                    className="listing-action min-h-[48px] inline-flex items-center justify-center rounded-lg px-4 py-3 text-base font-semibold"
                     style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
                   >
                     {t(lang, 'viewDetails')}

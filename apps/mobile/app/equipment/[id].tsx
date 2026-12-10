@@ -21,11 +21,14 @@ import { useAuth } from '../../src/context/AuthContext';
 import { getSupabaseClient } from '../../src/lib/supabase';
 
 export default function EquipmentDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, date, start, end } = useLocalSearchParams<{ id: string; date?: string; start?: string; end?: string }>();
   const router = useRouter();
-  const { lang } = useAuth();
+  const { lang, configured } = useAuth();
   const [equipment, setEquipment] = useState<Equipment | null>(null);
   const [blocks, setBlocks] = useState<AvailabilityBlock[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [usingDemoData, setUsingDemoData] = useState(!configured);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const supabase = getSupabaseClient();
@@ -40,6 +43,8 @@ export default function EquipmentDetailScreen() {
           updated_at: '2026-12-10T05:00:00Z',
         });
       }
+      setUsingDemoData(true);
+      setLoading(false);
       return;
     }
 
@@ -50,6 +55,7 @@ export default function EquipmentDetailScreen() {
       if (eqRes.data) {
         setEquipment(eqRes.data as Equipment);
         setBlocks((blkRes.data as AvailabilityBlock[]) ?? []);
+        setUsingDemoData(false);
       } else if (fallback) {
         setEquipment({
           ...fallback,
@@ -57,16 +63,30 @@ export default function EquipmentDetailScreen() {
           created_at: '2026-12-01T10:00:00Z',
           updated_at: '2026-12-10T05:00:00Z',
         });
+        setUsingDemoData(true);
       }
+      if (eqRes.error) setError(eqRes.error.message);
+      setLoading(false);
+    }).catch((loadError: unknown) => {
+      setError(loadError instanceof Error ? loadError.message : 'Could not load this machine.');
+      if (fallback) {
+        setEquipment({ ...fallback, is_active: true, created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-10T05:00:00Z' });
+        setUsingDemoData(true);
+      }
+      setLoading(false);
     });
   }, [id]);
+
+  if (loading) {
+    return <SafeAreaView style={styles.safeArea}><Stack.Screen options={{ title: t(lang, 'viewDetails') }} /><View style={styles.container}><View style={styles.loadingCard}><Text style={styles.bodyText}>{t(lang, 'searchLoading')}</Text></View></View></SafeAreaView>;
+  }
 
   if (!equipment) {
     return (
       <SafeAreaView style={styles.safeArea}>
         <Stack.Screen options={{ title: t(lang, 'viewDetails') }} />
         <View style={styles.container}>
-          <Text style={styles.bodyText}>Equipment not found.</Text>
+          <Text style={styles.bodyText}>{error ?? t(lang, 'equipmentNotFound')}</Text>
         </View>
       </SafeAreaView>
     );
@@ -88,6 +108,9 @@ export default function EquipmentDetailScreen() {
             {equipment.village}, {equipment.taluka}, {equipment.district}
           </Text>
         </View>
+
+        {usingDemoData && <View style={styles.demoBanner}><Text style={styles.demoBannerText}>{t(lang, 'demoDataBanner')}</Text></View>}
+        {error && <Text style={styles.errorText}>{error}</Text>}
 
         <View style={styles.card}>
           <Text style={styles.badgeText}>
@@ -131,7 +154,7 @@ export default function EquipmentDetailScreen() {
         </View>
 
         <Pressable
-          onPress={() => router.push(`/book/${equipment.id}`)}
+          onPress={() => router.push(`/book/${equipment.id}?date=${encodeURIComponent(Array.isArray(date) ? date[0] ?? '' : date ?? '')}&start=${encodeURIComponent(Array.isArray(start) ? start[0] ?? '' : start ?? '')}&end=${encodeURIComponent(Array.isArray(end) ? end[0] ?? '' : end ?? '')}`)}
           accessibilityRole="button"
           style={styles.primaryButton}
         >
@@ -145,6 +168,10 @@ export default function EquipmentDetailScreen() {
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.ivory50 },
   container: { padding: spacing.lg, gap: spacing.md },
+  loadingCard: { minHeight: 120, justifyContent: 'center', padding: spacing.lg, backgroundColor: colors.ivory100, borderWidth: 1, borderColor: colors.sage200, borderRadius: radii.lg },
+  demoBanner: { backgroundColor: colors.statusWarningBg, borderColor: colors.gold500, borderWidth: 1, borderRadius: radii.md, padding: spacing.md },
+  demoBannerText: { color: colors.statusWarning, fontSize: typography.bodyMinPx, fontWeight: '700' },
+  errorText: { color: colors.statusWarning, fontSize: typography.bodyMinPx },
   heroBox: {
     backgroundColor: colors.forest900,
     borderRadius: radii.lg,

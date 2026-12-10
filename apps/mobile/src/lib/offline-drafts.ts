@@ -30,7 +30,9 @@ export async function readMobileOfflineDrafts(): Promise<OfflineBookingDraft[]> 
 async function writeMobileOfflineDrafts(drafts: OfflineBookingDraft[]): Promise<void> {
   const payload = JSON.stringify(drafts);
   if (Platform.OS === 'web') {
-    getWebStorage()?.setItem(STORAGE_KEY, payload);
+    const storage = getWebStorage();
+    if (!storage) throw new Error('OFFLINE_DRAFT_STORAGE_UNAVAILABLE');
+    storage.setItem(STORAGE_KEY, payload);
     return;
   }
   await SecureStore.setItemAsync(STORAGE_KEY, payload);

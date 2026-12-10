@@ -106,6 +106,33 @@ VALUES
   )
 ON CONFLICT (id) DO NOTHING;
 
+-- 5. Admin review records for the synthetic demo fixtures only.
+-- These decisions are explicit demo data and do not claim real-world identity checks.
+INSERT INTO public.trust_verifications (
+  user_id, equipment_id, verification_type, evidence_summary, status,
+  reviewer_note, reviewed_by, reviewed_at
+)
+SELECT target.user_id, target.equipment_id, target.verification_type,
+       'Synthetic demo fixture; no external identity or physical inspection is represented.',
+       'approved', 'Seeded approval for the demo journey only.',
+       '44444444-4444-4444-8444-444444444401', now()
+FROM (VALUES
+  ('22222222-2222-4222-8222-222222222201'::uuid, NULL::uuid, 'owner_profile'::text),
+  ('22222222-2222-4222-8222-222222222202'::uuid, NULL::uuid, 'owner_profile'::text),
+  ('22222222-2222-4222-8222-222222222201'::uuid, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01'::uuid, 'equipment_listing'::text),
+  ('22222222-2222-4222-8222-222222222201'::uuid, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa02'::uuid, 'equipment_listing'::text),
+  ('22222222-2222-4222-8222-222222222202'::uuid, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa03'::uuid, 'equipment_listing'::text),
+  ('22222222-2222-4222-8222-222222222201'::uuid, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa04'::uuid, 'equipment_listing'::text),
+  ('22222222-2222-4222-8222-222222222202'::uuid, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa05'::uuid, 'equipment_listing'::text)
+) AS target(user_id, equipment_id, verification_type)
+WHERE NOT EXISTS (
+  SELECT 1 FROM public.trust_verifications existing
+  WHERE existing.user_id = target.user_id
+    AND existing.equipment_id IS NOT DISTINCT FROM target.equipment_id
+    AND existing.verification_type = target.verification_type
+    AND existing.status = 'approved'
+);
+
 -- 5. Sample availability block (routine blade service)
 INSERT INTO public.availability_blocks (id, equipment_id, time_range, reason, notes)
 VALUES (

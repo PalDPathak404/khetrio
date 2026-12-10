@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import * as Linking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
 import {
   Pressable,
   SafeAreaView,
@@ -86,6 +88,32 @@ export default function LoginScreen() {
     router.replace('/onboarding');
   };
 
+  const handleGoogleSignIn = async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    setBusy(true);
+    setError(null);
+    const redirectTo = Linking.createURL('auth/callback');
+    try {
+      const { data, error: oauthError } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo, skipBrowserRedirect: true },
+      });
+      if (oauthError || !data.url) throw oauthError ?? new Error('OAuth URL unavailable');
+      const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+      if (result.type !== 'success' || !result.url) return;
+      const code = Linking.parse(result.url).queryParams?.code;
+      if (typeof code !== 'string') throw new Error('Authorization code unavailable');
+      const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
+      if (exchangeError) throw exchangeError;
+      router.replace('/onboarding');
+    } catch {
+      setError(t(lang, 'googleSignInError'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <Stack.Screen options={{ title: t(lang, 'signIn') }} />
@@ -147,6 +175,20 @@ export default function LoginScreen() {
 
             {error && <Text style={styles.errorText}>{error}</Text>}
             {notice && <Text style={styles.noticeText}>{notice}</Text>}
+
+            <Pressable
+              disabled={busy}
+              onPress={() => void handleGoogleSignIn()}
+              accessibilityRole="button"
+              style={styles.googleButton}
+            >
+              <Text style={styles.googleButtonText}>{t(lang, 'continueWithGoogle')}</Text>
+            </Pressable>
+            <View style={styles.dividerRow}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.helperText}>{lang === 'gu' ? 'અથવા' : lang === 'hi' ? 'या' : 'or'}</Text>
+              <View style={styles.dividerLine} />
+            </View>
 
             {tab === 'otp' ? (
               <View style={styles.formGap}>
@@ -323,6 +365,18 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
   },
   primaryButtonText: { color: colors.ivory50, fontSize: typography.bodyMinPx, fontWeight: '700' },
+  googleButton: {
+    minHeight: touchTargets.mobileMinDp,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.sage600,
+    backgroundColor: colors.ivory50,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  googleButtonText: { color: colors.ink900, fontSize: typography.bodyMinPx, fontWeight: '700' },
+  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  dividerLine: { height: 1, flex: 1, backgroundColor: colors.sage200 },
   errorText: {
     backgroundColor: colors.statusDangerBg,
     color: colors.statusDanger,

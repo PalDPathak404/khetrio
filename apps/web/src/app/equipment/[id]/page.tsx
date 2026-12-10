@@ -3,7 +3,9 @@ import { cookies } from 'next/headers';
 import { notFound } from 'next/navigation';
 import {
   DEMO_EQUIPMENT_CATALOG,
+  buildIndiaTimeRange,
   formatPaiseToInr,
+  getIndiaDateInputValue,
   getAvailabilityPulseStatus,
   t,
   type AvailabilityBlock,
@@ -17,10 +19,17 @@ import { createClient } from '@/lib/supabase/server';
 
 export default async function EquipmentDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ date?: string; start?: string; end?: string }>;
 }) {
   const { id } = await params;
+  const query: { date?: string; start?: string; end?: string } = searchParams ? await searchParams : {};
+  const queryDate = query.date && /^\d{4}-\d{2}-\d{2}$/.test(query.date) ? query.date : getIndiaDateInputValue(1);
+  const queryStart = query.start && /^\d{2}:\d{2}$/.test(query.start) ? query.start : '08:00';
+  const queryEnd = query.end && /^\d{2}:\d{2}$/.test(query.end) ? query.end : '11:00';
+  const hasValidRequestedWindow = Boolean(buildIndiaTimeRange(queryDate, queryStart, queryEnd));
   const cookieStore = await cookies();
   const lang: PreferredLanguage = normalizeLanguage(cookieStore.get(LANGUAGE_COOKIE_NAME)?.value);
 
@@ -231,11 +240,11 @@ export default async function EquipmentDetailPage({
               color: colors.ink900,
             }}
           >
-            Owner phone &amp; WhatsApp unlock automatically once your booking is accepted.
+            {hasValidRequestedWindow ? `${t(lang, 'searchWindowLabel')}: ${queryDate}, ${queryStart}–${queryEnd}. ` : ''}{t(lang, 'contactLockedNotice')}
           </div>
 
           <Link
-            href={`/equipment/${equipment.id}/book`}
+            href={`/equipment/${equipment.id}/book?date=${queryDate}&start=${queryStart}&end=${queryEnd}`}
             className="min-h-[48px] w-full inline-flex items-center justify-center rounded-lg px-5 py-3 text-base font-semibold"
             style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
           >

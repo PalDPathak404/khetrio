@@ -105,6 +105,21 @@ export default function LoginPage() {
     router.refresh();
   };
 
+  const handleGoogleSignIn = async () => {
+    const supabase = createClient();
+    if (!supabase) return;
+    setBusy(true);
+    setError(null);
+    const { error: oauthError } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: `${window.location.origin}/auth/callback` },
+    });
+    if (oauthError) {
+      setBusy(false);
+      setError(t(lang, 'googleSignInError'));
+    }
+  };
+
   return (
     <main
       className="min-h-screen px-4 py-8 sm:px-6"
@@ -212,6 +227,21 @@ export default function LoginPage() {
                 {notice}
               </p>
             )}
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleGoogleSignIn()}
+              className="min-h-[48px] w-full rounded-lg border px-4 py-3 text-base font-semibold disabled:opacity-60"
+              style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600, color: colors.ink900 }}
+            >
+              {t(lang, 'continueWithGoogle')}
+            </button>
+            <div className="flex items-center gap-3 text-sm" style={{ color: colors.sage600 }}>
+              <span className="h-px flex-1" style={{ backgroundColor: colors.sage200 }} />
+              <span>{lang === 'gu' ? 'અથવા' : lang === 'hi' ? 'या' : 'or'}</span>
+              <span className="h-px flex-1" style={{ backgroundColor: colors.sage200 }} />
+            </div>
 
             {tab === 'otp' ? (
               <div className="space-y-4">

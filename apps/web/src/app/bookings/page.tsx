@@ -1,10 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import {
   DEMO_BOOKINGS,
-  findCompatibleClusterOpportunities,
   formatPaiseToInr,
   getBookingStatusTranslationKey,
   getNearbyAlternatives,
@@ -21,7 +20,7 @@ import {
 import { colors } from '@khetrio/ui-tokens';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
-import { readOfflineDrafts, removeOfflineDraft } from '@/lib/offline-drafts';
+import { readOfflineDrafts, removeOfflineDraft, saveOfflineDraft } from '@/lib/offline-drafts';
 import { createClient } from '@/lib/supabase/client';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
 
@@ -42,6 +41,7 @@ export default function FarmerBookingsPage() {
   const [unlockedContacts, setUnlockedContacts] = useState<Record<string, PrivateContact>>({});
   const [loading, setLoading] = useState(true);
   const [usingDemoData, setUsingDemoData] = useState(!configured);
+  const [isOnline, setIsOnline] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -52,12 +52,14 @@ export default function FarmerBookingsPage() {
   const [reportTargetId, setReportTargetId] = useState<string | null>(null);
   const [reportReason, setReportReason] = useState('late_arrival');
   const [reportDetails, setReportDetails] = useState('');
+  const autoSyncing = useRef(false);
 
   const loadBookings = useCallback(async () => {
     setDrafts(readOfflineDrafts());
     const supabase = createClient();
 
     if (!supabase) {
+      setUserId(null);
       setBookings([...DEMO_BOOKINGS]);
       setUsingDemoData(true);
       setLoading(false);
@@ -69,6 +71,7 @@ export default function FarmerBookingsPage() {
     } = await supabase.auth.getUser();
 
     if (!user) {
+      setUserId(null);
       setBookings([...DEMO_BOOKINGS]);
       setUsingDemoData(true);
       setLoading(false);
@@ -120,32 +123,48 @@ export default function FarmerBookingsPage() {
     loadBookings();
   }, [loadBookings]);
 
-  const clusterOpportunities = useMemo(
-    () => findCompatibleClusterOpportunities(bookings),
-    [bookings]
-  );
-
   const handleSyncDraft = async (draft: OfflineBookingDraft) => {
     const supabase = createClient();
     if (!supabase) {
       setError(t(lang, 'supabaseNotConfiguredBody'));
       return;
     }
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      setError(t(lang, 'draftNeedsSignIn'));
+      return;
+    }
+    if (draft.farmer_id && draft.farmer_id !== user.id) {
+      setError(t(lang, 'draftAccountMismatch'));
+      return;
+    }
+    let draftToSync = draft;
+    if (!draft.farmer_id) {
+      if (!window.confirm(t(lang, 'draftClaimConfirm'))) return;
+      draftToSync = { ...draft, farmer_id: user.id };
+      try {
+        saveOfflineDraft(draftToSync);
+        setDrafts(readOfflineDrafts());
+      } catch {
+        setError(t(lang, 'offlineDraftStorageError'));
+        return;
+      }
+    }
     setBusyId(draft.idempotency_key);
     setError(null);
 
     const { error: rpcError } = await supabase.rpc('create_booking_request', {
-      p_equipment_id: draft.equipment_id,
-      p_idempotency_key: draft.idempotency_key,
-      p_time_range: `[${draft.start_iso},${draft.end_iso})`,
-      p_pricing_unit: draft.pricing_unit,
-      p_quantity: draft.quantity,
-      p_delivery_required: draft.delivery_required,
-      p_work_type: draft.work_type,
-      p_plot_village: draft.plot_village,
+      p_equipment_id: draftToSync.equipment_id,
+      p_idempotency_key: draftToSync.idempotency_key,
+      p_time_range: `[${draftToSync.start_iso},${draftToSync.end_iso})`,
+      p_pricing_unit: draftToSync.pricing_unit,
+      p_quantity: draftToSync.quantity,
+      p_delivery_required: draftToSync.delivery_required,
+      p_work_type: draftToSync.work_type,
+      p_plot_village: draftToSync.plot_village,
       p_plot_lat: null,
       p_plot_lng: null,
-      p_farmer_notes: draft.farmer_notes || null,
+      p_farmer_notes: draftToSync.farmer_notes || null,
       p_farmer_id: null,
     });
 
@@ -157,8 +176,68 @@ export default function FarmerBookingsPage() {
     }
 
     setDrafts(removeOfflineDraft(draft.idempotency_key));
+    setNotice(t(lang, 'offlineDraftSynced'));
     await loadBookings();
   };
+
+  const syncQueuedDrafts = useCallback(async () => {
+    if (!userId || typeof navigator === 'undefined' || !navigator.onLine || autoSyncing.current) return;
+    autoSyncing.current = true;
+    let synced = 0;
+    try {
+      const supabase = createClient();
+      if (!supabase) return;
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user || user.id !== userId) return;
+      for (const draft of readOfflineDrafts()) {
+        if (draft.farmer_id !== user.id) continue;
+        const { error: rpcError } = await supabase.rpc('create_booking_request', {
+          p_equipment_id: draft.equipment_id,
+          p_idempotency_key: draft.idempotency_key,
+          p_time_range: `[${draft.start_iso},${draft.end_iso})`,
+          p_pricing_unit: draft.pricing_unit,
+          p_quantity: draft.quantity,
+          p_delivery_required: draft.delivery_required,
+          p_work_type: draft.work_type,
+          p_plot_village: draft.plot_village,
+          p_plot_lat: null,
+          p_plot_lng: null,
+          p_farmer_notes: draft.farmer_notes || null,
+          p_farmer_id: null,
+        });
+        if (rpcError) {
+          setError(rpcError.message.includes('EQUIPMENT_BLOCKED_FOR_WINDOW') || rpcError.message.includes('SLOT_ALREADY_BOOKED')
+            ? t(lang, 'unavailableWindowError')
+            : rpcError.message.includes('BOOKING_START_MUST_BE_FUTURE')
+              ? t(lang, 'invalidSearchWindow')
+              : rpcError.message);
+          break;
+        }
+        removeOfflineDraft(draft.idempotency_key);
+        synced += 1;
+      }
+      setDrafts(readOfflineDrafts());
+      if (synced > 0) {
+        setNotice(t(lang, 'offlineDraftSynced'));
+        await loadBookings();
+      }
+    } finally {
+      autoSyncing.current = false;
+    }
+  }, [lang, loadBookings, userId]);
+
+  useEffect(() => {
+    const onOnline = () => { setIsOnline(true); void syncQueuedDrafts(); };
+    const onOffline = () => setIsOnline(false);
+    setIsOnline(navigator.onLine);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    void syncQueuedDrafts();
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [syncQueuedDrafts]);
 
   const handleTransition = async (bookingId: string, nextStatus: BookingStatus) => {
     const supabase = createClient();
@@ -315,19 +394,11 @@ export default function FarmerBookingsPage() {
           </div>
         )}
 
-        <section
-          className="rounded-xl border p-5 space-y-2"
-          style={{ backgroundColor: colors.gold100, borderColor: colors.gold500 }}
-        >
-          <h2 className="text-base font-semibold">{t(lang, 'khetClusterPreviewTitle')}</h2>
-          <p className="text-sm">{t(lang, 'khetClusterPreviewBody')}</p>
-          {clusterOpportunities.length > 0 && (
-            <p className="text-sm font-semibold">
-              Detected compatible cluster in {clusterOpportunities[0]!.village} (
-              {clusterOpportunities[0]!.bookingCodes.join(', ')}) — individual consent preserved.
-            </p>
-          )}
-        </section>
+        {!isOnline && (
+          <div role="status" className="rounded-xl border p-4 text-base font-semibold" style={{ backgroundColor: colors.statusWarningBg, borderColor: colors.gold500, color: colors.statusWarning }}>
+            {t(lang, 'offlineDraftBanner')} · {drafts.length} {t(lang, 'offlineDraftsCount')}
+          </div>
+        )}
 
         {error && (
           <p
@@ -369,15 +440,21 @@ export default function FarmerBookingsPage() {
                   {draft.work_type} · {draft.plot_village}
                 </p>
                 <div className="flex flex-wrap gap-3">
-                  <button
-                    type="button"
-                    disabled={busyId === draft.idempotency_key}
-                    onClick={() => handleSyncDraft(draft)}
-                    className="min-h-[44px] rounded-lg px-4 py-2 text-base font-semibold"
-                    style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
-                  >
-                    {t(lang, 'syncDraftNow')}
-                  </button>
+                  {!userId ? (
+                    <Link href="/login" className="min-h-[44px] inline-flex items-center rounded-lg px-4 py-2 text-base font-semibold" style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}>
+                      {t(lang, 'signIn')}
+                    </Link>
+                  ) : !draft.farmer_id || draft.farmer_id === userId ? (
+                    <button
+                      type="button"
+                      disabled={busyId === draft.idempotency_key}
+                      onClick={() => handleSyncDraft(draft)}
+                      className="min-h-[44px] rounded-lg px-4 py-2 text-base font-semibold"
+                      style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                    >
+                      {t(lang, 'syncDraftNow')}
+                    </button>
+                  ) : <p className="text-sm">{t(lang, 'draftAccountMismatch')}</p>}
                   <button
                     type="button"
                     onClick={() => setDrafts(removeOfflineDraft(draft.idempotency_key))}
@@ -515,7 +592,6 @@ export default function FarmerBookingsPage() {
                         <span className="text-base font-bold tabular-nums">{booking.booking_code}</span>
                       </div>
                       <p className="text-sm" style={{ color: colors.sage200 }}>
-                        {t(lang, 'verifiedBadge')} ·{' '}
                         {booking.price_breakdown.operator_included
                           ? t(lang, 'operatorIncluded')
                           : 'No Operator'}{' '}
@@ -542,7 +618,7 @@ export default function FarmerBookingsPage() {
                     >
                       <p className="font-semibold">{t(lang, 'contactUnlockedTitle')}</p>
                       <p>
-                        {contact?.phone_e164 ?? '+91 98000 00201 (Demo Owner)'}
+                        {contact?.phone_e164 ?? (usingDemoData ? '+91 98000 00201 (Demo Owner)' : t(lang, 'contactUnavailable'))}
                         {contact?.whatsapp_e164 ? ` · WhatsApp: ${contact.whatsapp_e164}` : ''}
                       </p>
                     </div>

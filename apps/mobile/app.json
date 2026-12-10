@@ -12,10 +12,19 @@
         "backgroundColor": "#143326"
       }
     },
-    "plugins": ["expo-router"],
+    "plugins": [
+      "expo-router",
+      "expo-web-browser",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Khetrio uses your microphone when you start voice search.",
+          "speechRecognitionPermission": "Khetrio turns your spoken machinery request into editable search filters."
+        }
+      ]
+    ],
     "experiments": {
       "typedRoutes": true
     }
   }
 }
-

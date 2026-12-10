@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   VOICE_SAMPLE_PHRASES,
   parseVoiceDiscoveryQuery,
@@ -17,9 +17,10 @@ interface SpeechRecognitionInstance {
   interimResults: boolean;
   maxAlternatives: number;
   onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
+  stop: () => void;
 }
 
 interface VoiceDiscoveryBarProps {
@@ -35,9 +36,19 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
   const [transcript, setTranscript] = useState('');
   const [listening, setListening] = useState(false);
   const [parsed, setParsed] = useState<VoiceDiscoveryResult | null>(null);
+  const [voiceMessage, setVoiceMessage] = useState<string | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+
+  const sampleLabelKeys = {
+    rotavation: 'voiceSampleRotavation',
+    tractor: 'voiceSampleTractor',
+    seed_drill: 'voiceSampleSeedDrill',
+    harvest: 'voiceSampleHarvest',
+  } as const;
 
   const runParse = (text: string) => {
     setTranscript(text);
+    setVoiceMessage(null);
     const result = parseVoiceDiscoveryQuery(text);
     setParsed(result);
     if (result.operation || result.category || result.locationPresetId) {
@@ -46,10 +57,16 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
         category: result.category,
         locationPresetId: result.locationPresetId,
       });
+    } else {
+      setVoiceMessage(t(lang, 'voiceNoMatch'));
     }
   };
 
   const handleMicClick = () => {
+    if (recognitionRef.current) {
+      recognitionRef.current.stop();
+      return;
+    }
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionInstance;
       webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
@@ -57,12 +74,7 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
     const SpeechRec = win.SpeechRecognition ?? win.webkitSpeechRecognition;
 
     if (!SpeechRec) {
-      // Fallback: focus/parse current text or first sample phrase
-      if (!transcript.trim()) {
-        runParse(VOICE_SAMPLE_PHRASES[0]!.phrase);
-      } else {
-        runParse(transcript);
-      }
+      setVoiceMessage(t(lang, 'voiceMicUnavailable'));
       return;
     }
 
@@ -75,11 +87,31 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
     recognition.onresult = (event) => {
       const spoken = event.results[0]?.[0]?.transcript ?? '';
       if (spoken) runParse(spoken);
+      else setVoiceMessage(t(lang, 'voiceNoMatch'));
     };
-    recognition.onerror = () => setListening(false);
-    recognition.onend = () => setListening(false);
-    recognition.start();
+    recognition.onerror = (event) => {
+      setListening(false);
+      recognitionRef.current = null;
+      setVoiceMessage(event.error === 'not-allowed' || event.error === 'service-not-allowed'
+        ? t(lang, 'voiceMicPermission')
+        : t(lang, 'voiceMicError'));
+    };
+    recognition.onend = () => {
+      setListening(false);
+      recognitionRef.current = null;
+    };
+    recognitionRef.current = recognition;
+    setVoiceMessage(null);
+    try {
+      recognition.start();
+    } catch {
+      recognitionRef.current = null;
+      setListening(false);
+      setVoiceMessage(t(lang, 'voiceMicError'));
+    }
   };
+
+  useEffect(() => () => recognitionRef.current?.stop(), []);
 
   return (
     <section
@@ -91,13 +123,14 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
         <button
           type="button"
           onClick={handleMicClick}
+          aria-pressed={listening}
           className="min-h-[48px] rounded-lg px-5 py-3 text-base font-semibold"
           style={{
             backgroundColor: listening ? colors.gold500 : colors.forest700,
             color: listening ? colors.ink900 : colors.ivory50,
           }}
         >
-          {listening ? t(lang, 'voiceMicListening') : t(lang, 'voiceMicStart')}
+            {listening ? t(lang, 'voiceMicListening') : t(lang, 'voiceMicStart')}
         </button>
       </div>
 
@@ -128,7 +161,7 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
       <div className="flex flex-wrap gap-2">
         {VOICE_SAMPLE_PHRASES.map((sample) => (
           <button
-            key={sample.label}
+            key={sample.id}
             type="button"
             onClick={() => runParse(sample.phrase)}
             className="min-h-[44px] rounded-lg border px-3 py-2 text-sm font-medium"
@@ -138,10 +171,16 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
               color: colors.ink900,
             }}
           >
-            {sample.label}
+            {t(lang, sampleLabelKeys[sample.id])}
           </button>
         ))}
       </div>
+
+      {voiceMessage && (
+        <p role="status" className="text-sm font-medium" style={{ color: colors.ink900 }}>
+          {voiceMessage}
+        </p>
+      )}
 
       {parsed && (
         <div
@@ -173,11 +212,7 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
               Village: {parsed.locationPresetId}
             </span>
           )}
-          {!parsed.operation && !parsed.locationPresetId && (
-            <span style={{ color: colors.sage600 }}>
-              No exact keyword matched — select operation chips below.
-            </span>
-          )}
+          {!parsed.operation && !parsed.locationPresetId && <span>{t(lang, 'voiceNoMatch')}</span>}
         </div>
       )}
     </section>

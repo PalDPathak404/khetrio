@@ -77,13 +77,13 @@ const LOCATION_RULES: readonly {
 ] as const;
 
 export const VOICE_SAMPLE_PHRASES: readonly {
-  label: string;
+  id: 'rotavation' | 'tractor' | 'seed_drill' | 'harvest';
   phrase: string;
 }[] = [
-  { label: 'GU: રીબડા રોટાવેટર', phrase: 'રીબડા પાસે રોટાવેટર જોઈએ' },
-  { label: 'HI: गोंडल ट्रैक्टर', phrase: 'गोंडल में ट्रैक्टर चाहिए' },
-  { label: 'EN: Shapar Seed Drill', phrase: 'Seed drill near Shapar' },
-  { label: 'GU: મગફળી લણણી', phrase: 'ગોંડલ મગફળી લણણી હાર્વેસ્ટર' },
+  { id: 'rotavation', phrase: 'રીબડા પાસે રોટાવેટર જોઈએ' },
+  { id: 'tractor', phrase: 'गोंडल में ट्रैक्टर चाहिए' },
+  { id: 'seed_drill', phrase: 'Seed drill near Shapar' },
+  { id: 'harvest', phrase: 'ગોંડલ મગફળી લણણી હાર્વેસ્ટર' },
 ] as const;
 
 export function parseVoiceDiscoveryQuery(transcript: string): VoiceDiscoveryResult {

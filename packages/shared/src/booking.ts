@@ -3,6 +3,8 @@ import type { Booking, BookingStatus, EquipmentCategory, PricingUnit } from './t
 
 export interface OfflineBookingDraft {
   idempotency_key: string;
+  /** Authenticated farmer who created this draft, used to prevent cross-account sync. */
+  farmer_id?: string | null;
   equipment_id: string;
   equipment_title: string;
   start_iso: string;
@@ -228,46 +230,5 @@ export function getBookingStatusTranslationKey(
     case 'disputed':
       return 'statusDisputed';
   }
-}
-
-export interface ClusterOpportunity {
-  village: string;
-  category: EquipmentCategory;
-  bookingCount: number;
-  bookingCodes: string[];
-  individualConsentPreserved: true;
-}
-
-/**
- * Proposed KhetCluster helper: identifies compatible pending requests
- * in the same village & category while preserving individual farmer consent.
- */
-export function findCompatibleClusterOpportunities(
-  bookings: readonly BookingWithEquipment[]
-): ClusterOpportunity[] {
-  const groups = new Map<string, BookingWithEquipment[]>();
-
-  for (const b of bookings) {
-    if (b.status !== 'pending') continue;
-    const cat = b.equipment?.category ?? 'tractor';
-    const key = `${b.plot_village.trim().toLowerCase()}::${cat}`;
-    const list = groups.get(key) ?? [];
-    list.push(b);
-    groups.set(key, list);
-  }
-
-  const opportunities: ClusterOpportunity[] = [];
-  for (const [, list] of groups.entries()) {
-    if (list.length >= 2) {
-      opportunities.push({
-        village: list[0]!.plot_village,
-        category: list[0]!.equipment?.category ?? 'tractor',
-        bookingCount: list.length,
-        bookingCodes: list.map((b) => b.booking_code),
-        individualConsentPreserved: true,
-      });
-    }
-  }
-  return opportunities;
 }
 

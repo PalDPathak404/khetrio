@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   Linking,
   Pressable,
   SafeAreaView,
@@ -9,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import * as Network from 'expo-network';
 import { Stack, useRouter } from 'expo-router';
 import {
   DEMO_BOOKINGS,
@@ -28,6 +30,7 @@ import { useAuth } from '../src/context/AuthContext';
 import {
   readMobileOfflineDrafts,
   removeMobileOfflineDraft,
+  saveMobileOfflineDraft,
 } from '../src/lib/offline-drafts';
 import { getSupabaseClient } from '../src/lib/supabase';
 
@@ -38,6 +41,8 @@ export default function FarmerBookingsScreen() {
   const [bookings, setBookings] = useState<BookingWithEquipment[]>([]);
   const [contacts, setContacts] = useState<Record<string, PrivateContact>>({});
   const [usingDemoData, setUsingDemoData] = useState(true);
+  const [isOnline, setIsOnline] = useState(true);
+  const autoSyncing = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reviewRating, setReviewRating] = useState<Record<string, number>>({});
@@ -90,25 +95,103 @@ export default function FarmerBookingsScreen() {
     loadAll();
   }, [loadAll]);
 
-  const handleSyncDraft = async (draft: OfflineBookingDraft) => {
+  const syncQueuedDrafts = useCallback(async () => {
+    if (!user || autoSyncing.current) return;
+    autoSyncing.current = true;
+    let synced = 0;
+    try {
+      const networkState = await Network.getNetworkStateAsync();
+      const online = networkState.isInternetReachable ?? networkState.isConnected ?? false;
+      setIsOnline(online);
+      if (!online) return;
+
+      const supabase = getSupabaseClient();
+      if (!supabase) return;
+      const { data: { user: currentUser } } = await supabase.auth.getUser();
+      if (!currentUser || currentUser.id !== user.id) return;
+
+      for (const draft of await readMobileOfflineDrafts()) {
+        if (draft.farmer_id !== currentUser.id) continue;
+        const { error: rpcError } = await supabase.rpc('create_booking_request', {
+          p_equipment_id: draft.equipment_id,
+          p_idempotency_key: draft.idempotency_key,
+          p_time_range: `[${draft.start_iso},${draft.end_iso})`,
+          p_pricing_unit: draft.pricing_unit,
+          p_quantity: draft.quantity,
+          p_delivery_required: draft.delivery_required,
+          p_work_type: draft.work_type,
+          p_plot_village: draft.plot_village,
+          p_plot_lat: null,
+          p_plot_lng: null,
+          p_farmer_notes: draft.farmer_notes || null,
+          p_farmer_id: null,
+        });
+        if (rpcError) {
+          setError(rpcError.message.includes('EQUIPMENT_BLOCKED_FOR_WINDOW') || rpcError.message.includes('SLOT_ALREADY_BOOKED')
+            ? t(lang, 'unavailableWindowError')
+            : rpcError.message.includes('BOOKING_START_MUST_BE_FUTURE')
+              ? t(lang, 'invalidSearchWindow')
+              : rpcError.message);
+          break;
+        }
+        await removeMobileOfflineDraft(draft.idempotency_key);
+        synced += 1;
+      }
+      setDrafts(await readMobileOfflineDrafts());
+      if (synced > 0) {
+        setNotice(t(lang, 'offlineDraftSynced'));
+        await loadAll();
+      }
+    } finally {
+      autoSyncing.current = false;
+    }
+  }, [lang, loadAll, user]);
+
+  useEffect(() => {
+    let mounted = true;
+    const applyNetworkState = (state: Network.NetworkState) => {
+      const online = state.isInternetReachable ?? state.isConnected ?? false;
+      setIsOnline(online);
+      if (online) void syncQueuedDrafts();
+    };
+    void Network.getNetworkStateAsync().then((state) => {
+      if (mounted) applyNetworkState(state);
+    });
+    const subscription = Network.addNetworkStateListener(applyNetworkState);
+    return () => {
+      mounted = false;
+      subscription.remove();
+    };
+  }, [syncQueuedDrafts]);
+
+  const sendDraft = async (draft: OfflineBookingDraft, farmerId: string) => {
     const supabase = getSupabaseClient();
     if (!supabase) {
       setError(t(lang, 'supabaseNotConfiguredBody'));
       return;
     }
     setError(null);
+    const draftToSend = { ...draft, farmer_id: farmerId };
+    if (draft.farmer_id !== farmerId) {
+      try {
+        await saveMobileOfflineDraft(draftToSend);
+      } catch {
+        setError(t(lang, 'offlineDraftStorageError'));
+        return;
+      }
+    }
     const { error: rpcError } = await supabase.rpc('create_booking_request', {
-      p_equipment_id: draft.equipment_id,
-      p_idempotency_key: draft.idempotency_key,
-      p_time_range: `[${draft.start_iso},${draft.end_iso})`,
-      p_pricing_unit: draft.pricing_unit,
-      p_quantity: draft.quantity,
-      p_delivery_required: draft.delivery_required,
-      p_work_type: draft.work_type,
-      p_plot_village: draft.plot_village,
+      p_equipment_id: draftToSend.equipment_id,
+      p_idempotency_key: draftToSend.idempotency_key,
+      p_time_range: `[${draftToSend.start_iso},${draftToSend.end_iso})`,
+      p_pricing_unit: draftToSend.pricing_unit,
+      p_quantity: draftToSend.quantity,
+      p_delivery_required: draftToSend.delivery_required,
+      p_work_type: draftToSend.work_type,
+      p_plot_village: draftToSend.plot_village,
       p_plot_lat: null,
       p_plot_lng: null,
-      p_farmer_notes: draft.farmer_notes || null,
+      p_farmer_notes: draftToSend.farmer_notes || null,
       p_farmer_id: null,
     });
 
@@ -117,7 +200,36 @@ export default function FarmerBookingsScreen() {
       return;
     }
     await removeMobileOfflineDraft(draft.idempotency_key);
+    setNotice(t(lang, 'offlineDraftSynced'));
     await loadAll();
+  };
+
+  const handleSyncDraft = async (draft: OfflineBookingDraft) => {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      setError(t(lang, 'supabaseNotConfiguredBody'));
+      return;
+    }
+    const { data: { user: currentUser } } = await supabase.auth.getUser();
+    if (!currentUser) {
+      Alert.alert(t(lang, 'signIn'), t(lang, 'draftNeedsSignIn'), [
+        { text: t(lang, 'cancelAction'), style: 'cancel' },
+        { text: t(lang, 'signIn'), onPress: () => router.push('/login') },
+      ]);
+      return;
+    }
+    if (draft.farmer_id && draft.farmer_id !== currentUser.id) {
+      setError(t(lang, 'draftAccountMismatch'));
+      return;
+    }
+    if (!draft.farmer_id) {
+      Alert.alert(t(lang, 'syncDraftNow'), t(lang, 'draftClaimConfirm'), [
+        { text: t(lang, 'cancelAction'), style: 'cancel' },
+        { text: t(lang, 'syncDraftNow'), onPress: () => { void sendDraft(draft, currentUser.id); } },
+      ]);
+      return;
+    }
+    await sendDraft(draft, currentUser.id);
   };
 
   const handleTransition = async (bookingId: string, nextStatus: BookingStatus) => {
@@ -181,10 +293,7 @@ export default function FarmerBookingsScreen() {
           </View>
         )}
 
-        <View style={styles.clusterCard}>
-          <Text style={styles.clusterTitle}>{t(lang, 'khetClusterPreviewTitle')}</Text>
-          <Text style={styles.clusterBody}>{t(lang, 'khetClusterPreviewBody')}</Text>
-        </View>
+        {!isOnline && <View style={styles.offlineBanner} accessibilityRole="alert"><Text style={styles.offlineBannerText}>{t(lang, 'offlineDraftBanner')} · {drafts.length} {t(lang, 'offlineDraftsCount')}</Text></View>}
 
         {error && <Text style={styles.errorText}>{error}</Text>}
         {notice && <Text style={styles.noticeText}>{notice}</Text>}
@@ -195,13 +304,15 @@ export default function FarmerBookingsScreen() {
             <Text style={styles.cardTitle}>
               {draft.equipment_title} · {formatPaiseToInr(draft.estimated_all_in_paise)}
             </Text>
-            <Pressable
-              onPress={() => handleSyncDraft(draft)}
-              accessibilityRole="button"
-              style={styles.primaryButton}
-            >
-              <Text style={styles.primaryButtonText}>{t(lang, 'syncDraftNow')}</Text>
-            </Pressable>
+            {!user ? (
+              <Pressable onPress={() => router.push('/login')} accessibilityRole="button" style={styles.primaryButton}>
+                <Text style={styles.primaryButtonText}>{t(lang, 'signIn')}</Text>
+              </Pressable>
+            ) : (!draft.farmer_id || draft.farmer_id === user.id) ? (
+              <Pressable onPress={() => handleSyncDraft(draft)} accessibilityRole="button" style={styles.primaryButton}>
+                <Text style={styles.primaryButtonText}>{t(lang, 'syncDraftNow')}</Text>
+              </Pressable>
+            ) : <Text style={styles.bodyText}>{t(lang, 'draftAccountMismatch')}</Text>}
             <Pressable
               onPress={async () => {
                 await removeMobileOfflineDraft(draft.idempotency_key);
@@ -219,6 +330,7 @@ export default function FarmerBookingsScreen() {
           const contact = isContactUnlocked(booking.status)
             ? contacts[booking.owner_id]
             : undefined;
+          const ownerPhone = contact?.phone_e164 ?? (usingDemoData ? '+919800000201' : null);
           const showAlternatives =
             booking.status === 'rejected' || booking.status === 'expired';
           const alternatives = showAlternatives
@@ -247,7 +359,7 @@ export default function FarmerBookingsScreen() {
                     {t(lang, 'rentalPassTitle')} · {booking.booking_code}
                   </Text>
                   <Text style={styles.rentalPassMeta}>
-                    {t(lang, 'verifiedBadge')} · {booking.plot_village} ·{' '}
+                    {booking.plot_village} ·{' '}
                     {formatPaiseToInr(booking.all_in_price_paise)}
                   </Text>
                 </View>
@@ -293,18 +405,12 @@ export default function FarmerBookingsScreen() {
               {isContactUnlocked(booking.status) ? (
                 <View style={styles.unlockedBox}>
                   <Text style={styles.unlockedTitle}>{t(lang, 'contactUnlockedTitle')}</Text>
-                  <Text style={styles.unlockedTitle}>
-                    {contact?.phone_e164 ?? '+919800000201'}
-                  </Text>
-                  <Pressable
-                    onPress={() =>
-                      Linking.openURL(`tel:${contact?.phone_e164 ?? '+919800000201'}`)
-                    }
-                    accessibilityRole="button"
-                    style={styles.primaryButton}
-                  >
-                    <Text style={styles.primaryButtonText}>Call Owner</Text>
-                  </Pressable>
+                  {ownerPhone ? <>
+                    <Text style={styles.unlockedTitle}>{ownerPhone}{usingDemoData && !contact?.phone_e164 ? ' · Demo' : ''}</Text>
+                    <Pressable onPress={() => Linking.openURL(`tel:${ownerPhone}`)} accessibilityRole="button" style={styles.primaryButton}>
+                      <Text style={styles.primaryButtonText}>{t(lang, 'callOwner')}</Text>
+                    </Pressable>
+                  </> : <Text style={styles.bodyText}>{t(lang, 'contactUnavailable')}</Text>}
                 </View>
               ) : (
                 <Text style={styles.metaText}>{t(lang, 'contactLockedNotice')}</Text>
@@ -366,6 +472,8 @@ const styles = StyleSheet.create({
     padding: spacing.md,
   },
   demoBannerText: { color: colors.statusWarning, fontSize: typography.captionMinPx, fontWeight: '600' },
+  offlineBanner: { backgroundColor: colors.statusWarningBg, borderColor: colors.gold500, borderWidth: 1, borderRadius: radii.md, padding: spacing.md },
+  offlineBannerText: { color: colors.statusWarning, fontSize: typography.bodyMinPx, fontWeight: '700' },
   draftCard: {
     backgroundColor: colors.statusWarningBg,
     borderColor: colors.gold500,
@@ -431,16 +539,6 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     fontSize: typography.bodyMinPx,
   },
-  clusterCard: {
-    backgroundColor: colors.gold100,
-    borderColor: colors.gold500,
-    borderWidth: 1,
-    borderRadius: radii.lg,
-    padding: spacing.md,
-    gap: spacing.xs,
-  },
-  clusterTitle: { color: colors.ink900, fontSize: typography.bodyMinPx, fontWeight: '700' },
-  clusterBody: { color: colors.ink900, fontSize: typography.captionMinPx },
   rentalPass: {
     backgroundColor: colors.forest900,
     borderColor: colors.gold500,

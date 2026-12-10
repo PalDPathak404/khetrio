@@ -253,7 +253,7 @@ export default function OwnerBookingsPage() {
                       }}
                     >
                       <p className="font-semibold">{t(lang, 'contactUnlockedTitle')}</p>
-                      <p>{farmerContact?.phone_e164 ?? '+91 98000 00101 (Demo Farmer)'}</p>
+                      <p>{farmerContact?.phone_e164 ?? (usingDemoData ? '+91 98000 00101 (Demo Farmer)' : t(lang, 'contactUnavailable'))}</p>
                     </div>
                   ) : (
                     <p className="text-sm" style={{ color: colors.sage600 }}>

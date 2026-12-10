@@ -143,7 +143,7 @@ export default function OwnerBookingsScreen() {
                 <View style={styles.unlockedBox}>
                   <Text style={styles.unlockedTitle}>{t(lang, 'contactUnlockedTitle')}</Text>
                   <Text style={styles.unlockedTitle}>
-                    {contact?.phone_e164 ?? '+919800000101'}
+                    {contact?.phone_e164 ?? (usingDemoData ? '+919800000101 · Demo Farmer' : t(lang, 'contactUnavailable'))}
                   </Text>
                 </View>
               ) : (
