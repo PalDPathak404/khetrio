@@ -38,6 +38,16 @@ export default function OnboardingScreen() {
       setVillage(profile.village ?? '');
       setTaluka(profile.taluka ?? '');
       setDistrict(profile.district ?? 'Rajkot');
+    } else if (user) {
+      const meta = user.user_metadata as Record<string, unknown> | undefined;
+      const metaName =
+        (typeof meta?.full_name === 'string' && meta.full_name) ||
+        (typeof meta?.name === 'string' && meta.name) ||
+        '';
+      if (metaName) setFullName(metaName);
+      if (meta?.role === 'owner' || meta?.role === 'farmer') {
+        setRole(meta.role);
+      }
     }
     if (privateContact) {
       setPhoneE164(privateContact.phone_e164 ?? '');
@@ -45,7 +55,7 @@ export default function OnboardingScreen() {
     } else if (user?.phone) {
       setPhoneE164(user.phone);
     }
-  }, [profile, privateContact, user?.phone]);
+  }, [profile, privateContact, user]);
 
   const handleSave = async () => {
     const supabase = getSupabaseClient();
@@ -166,7 +176,7 @@ export default function OnboardingScreen() {
             <TextInput
               value={phoneE164}
               onChangeText={setPhoneE164}
-              placeholder="+919800000101"
+              placeholder="+91XXXXXXXXXX"
               keyboardType="phone-pad"
               autoCapitalize="none"
               style={styles.input}
@@ -176,7 +186,7 @@ export default function OnboardingScreen() {
             <TextInput
               value={whatsappE164}
               onChangeText={setWhatsappE164}
-              placeholder="+919800000101"
+              placeholder="+91XXXXXXXXXX"
               keyboardType="phone-pad"
               autoCapitalize="none"
               style={styles.input}

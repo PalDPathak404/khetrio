@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import {
   ArrowUpRight,
   CheckCircle2,
+  Download,
   Droplets,
   Layers,
   Mic,
@@ -14,8 +15,6 @@ import {
   Wheat,
 } from 'lucide-react';
 import {
-  DEMO_BOOKINGS,
-  DEMO_EQUIPMENT_CATALOG,
   GUJARAT_LOCATION_PRESETS,
   t,
   type FarmWorkOperation,
@@ -54,9 +53,8 @@ export default async function HomePage() {
   let userId: string | null = null;
   let userLabel: string | null = null;
   let profile: Profile | null = null;
-  let activeEquipmentCount = DEMO_EQUIPMENT_CATALOG.length;
-  let completedBookingsCount = DEMO_BOOKINGS.filter((b) => b.status === 'completed').length;
-  let isLiveStats = false;
+  let activeEquipmentCount = 0;
+  let completedBookingsCount = 0;
 
   if (configured) {
     const supabase = await createClient();
@@ -69,7 +67,6 @@ export default async function HomePage() {
 
       if (!eqCountRes.error && typeof eqCountRes.count === 'number') {
         activeEquipmentCount = eqCountRes.count;
-        isLiveStats = true;
       }
       if (!completedCountRes.error && typeof completedCountRes.count === 'number') {
         completedBookingsCount = completedCountRes.count;
@@ -89,6 +86,9 @@ export default async function HomePage() {
     }
   }
 
+  const canAccessCoordinator =
+    profile?.role === 'coordinator' || profile?.role === 'admin';
+
   return (
     <main className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6 space-y-10">
       {!configured && (
@@ -101,7 +101,7 @@ export default async function HomePage() {
             color: colors.statusWarning,
           }}
         >
-          {t(lang, 'demoDataBanner')}
+          {t(lang, 'supabaseNotConfiguredBody')}
         </div>
       )}
 
@@ -252,25 +252,24 @@ export default async function HomePage() {
           </div>
 
           <div className="space-y-2 border-t pt-4" style={{ borderColor: colors.forest700 }}>
-            <p className="text-xs" style={{ color: colors.sage200 }}>
-              {isLiveStats ? 'Live Supabase counters' : 'DEMO DATA — Seeded Gujarat belt snapshot'}
-            </p>
             <div className="flex flex-wrap gap-3">
               <Link
-                href={userId ? '/owner/equipment' : '/login'}
+                href={userId && (profile?.role === 'owner' || profile?.role === 'admin') ? '/owner/equipment' : '/login?mode=signup'}
                 className="min-h-[44px] inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold"
                 style={{ backgroundColor: colors.gold500, color: colors.ink900 }}
               >
                 <span>{t(lang, 'homeOwnerAction')}</span>
                 <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
               </Link>
-              <Link
-                href="/coordinator"
-                className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold"
-                style={{ borderColor: colors.sage600, color: colors.ivory50 }}
-              >
-                <span>{t(lang, 'navCoordinator')}</span>
-              </Link>
+              {canAccessCoordinator && (
+                <Link
+                  href="/coordinator"
+                  className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold"
+                  style={{ borderColor: colors.sage600, color: colors.ivory50 }}
+                >
+                  <span>{t(lang, 'navCoordinator')}</span>
+                </Link>
+              )}
             </div>
           </div>
         </aside>
@@ -351,12 +350,12 @@ export default async function HomePage() {
           className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-lg px-5 py-3 text-base font-bold whitespace-nowrap"
           style={{ backgroundColor: colors.forest900, color: colors.ivory50 }}
         >
-          <Smartphone className="w-5 h-5" style={{ color: colors.gold500 }} aria-hidden="true" />
-          <span>{t(lang, 'getAndroidApp')}</span>
+          <Download className="w-5 h-5" style={{ color: colors.gold500 }} aria-hidden="true" />
+          <span>{t(lang, 'downloadApkCta')}</span>
         </Link>
       </section>
 
-      {profile && (
+      {profile && userId && (
         <section
           className="rounded-xl border p-5 flex flex-wrap items-center justify-between gap-4"
           style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
@@ -369,7 +368,7 @@ export default async function HomePage() {
               {profile.full_name ?? userLabel}
             </p>
           </div>
-          <RoleControls lang={lang} userId={userId!} currentRole={profile.role} />
+          <RoleControls lang={lang} userId={userId} currentRole={profile.role} />
         </section>
       )}
     </main>

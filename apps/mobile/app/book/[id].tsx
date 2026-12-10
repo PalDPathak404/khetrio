@@ -14,7 +14,6 @@ import {
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  DEMO_EQUIPMENT_CATALOG,
   buildIndiaTimeRange,
   bookingRequestInputSchema,
   calculateAllInPricePaise,
@@ -42,11 +41,10 @@ export default function BookEquipmentScreen() {
   const endParam = Array.isArray(routeParams.end) ? routeParams.end[0] : routeParams.end;
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { lang, user, configured } = useAuth();
+  const { lang, user } = useAuth();
 
   const [equipment, setEquipment] = useState<Equipment | null>(null);
   const [loadingEquipment, setLoadingEquipment] = useState(true);
-  const [usingDemoData, setUsingDemoData] = useState(!configured);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [dateStr, setDateStr] = useState(dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : getIndiaDateInputValue(1));
   const [startTime, setStartTime] = useState(startParam && /^\d{2}:\d{2}$/.test(startParam) ? startParam : '08:00');
@@ -65,18 +63,9 @@ export default function BookEquipmentScreen() {
 
   useEffect(() => {
     const supabase = getSupabaseClient();
-    const fallback = DEMO_EQUIPMENT_CATALOG.find((item) => item.id === id);
 
     if (!supabase || !id) {
-      if (fallback) {
-        setEquipment({
-          ...fallback,
-          is_active: true,
-          created_at: '2026-12-01T10:00:00Z',
-          updated_at: '2026-12-10T05:00:00Z',
-        });
-      }
-      setUsingDemoData(true);
+      setEquipment(null);
       setLoadingEquipment(false);
       return;
     }
@@ -89,24 +78,14 @@ export default function BookEquipmentScreen() {
       .then(({ data, error: fetchError }) => {
         if (data) {
           setEquipment(data as Equipment);
-          setUsingDemoData(false);
-        } else if (fallback) {
-          setEquipment({
-            ...fallback,
-            is_active: true,
-            created_at: '2026-12-01T10:00:00Z',
-            updated_at: '2026-12-10T05:00:00Z',
-          });
-          setUsingDemoData(true);
+        } else {
+          setEquipment(null);
         }
         if (fetchError) setLoadError(fetchError.message);
         setLoadingEquipment(false);
-      }, (error: unknown) => {
-        setLoadError(error instanceof Error ? error.message : 'Could not load this machine.');
-        if (fallback) {
-          setEquipment({ ...fallback, is_active: true, created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-10T05:00:00Z' });
-          setUsingDemoData(true);
-        }
+      }, (err: unknown) => {
+        setLoadError(err instanceof Error ? err.message : 'Could not load this machine.');
+        setEquipment(null);
         setLoadingEquipment(false);
       });
   }, [id]);
@@ -224,6 +203,11 @@ export default function BookEquipmentScreen() {
       return;
     }
 
+    if (!user) {
+      router.push('/login');
+      return;
+    }
+
     setBusy(true);
     setError(null);
     const { error: rpcError } = await supabase.rpc('create_booking_request', {
@@ -260,7 +244,6 @@ export default function BookEquipmentScreen() {
       <Stack.Screen options={{ title: t(lang, 'bookingRequestTitle') }} />
       <KeyboardAvoidingView style={styles.screenBody} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        {usingDemoData && <View style={styles.demoBanner}><Text style={styles.demoBannerText}>{t(lang, 'demoDataBanner')}</Text></View>}
         {loadError && <Text style={styles.errorText}>{loadError}</Text>}
         {notice && <Text accessibilityLiveRegion="polite" style={styles.noticeText}>{notice}</Text>}
         {savedDraft && (

@@ -18,8 +18,6 @@ import {
   Users,
 } from 'lucide-react';
 import {
-  DEMO_BOOKINGS,
-  DEMO_EQUIPMENT_CATALOG,
   findRescueAlternatives,
   formatPaiseToInr,
   getBookingStatusTranslationKey,
@@ -29,6 +27,7 @@ import {
   t,
   type BookingStatus,
   type BookingWithEquipment,
+  type EquipmentListingItem,
   type OfflineBookingDraft,
   type PreferredLanguage,
   type PrivateContact,
@@ -65,9 +64,9 @@ export default function FarmerBookingsPage() {
   const [userId, setUserId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<OfflineBookingDraft[]>([]);
   const [bookings, setBookings] = useState<BookingWithEquipment[]>([]);
+  const [activeCatalog, setActiveCatalog] = useState<EquipmentListingItem[]>([]);
   const [unlockedContacts, setUnlockedContacts] = useState<Record<string, PrivateContact>>({});
   const [loading, setLoading] = useState(true);
-  const [usingDemoData, setUsingDemoData] = useState(!configured);
   const [isOnline, setIsOnline] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -88,8 +87,9 @@ export default function FarmerBookingsPage() {
 
     if (!supabase) {
       setUserId(null);
-      setBookings([...DEMO_BOOKINGS]);
-      setUsingDemoData(true);
+      setBookings([]);
+      setActiveCatalog([]);
+      setUnlockedContacts({});
       setLoading(false);
       return;
     }
@@ -100,8 +100,9 @@ export default function FarmerBookingsPage() {
 
     if (!user) {
       setUserId(null);
-      setBookings([...DEMO_BOOKINGS]);
-      setUsingDemoData(true);
+      setBookings([]);
+      setActiveCatalog([]);
+      setUnlockedContacts({});
       setLoading(false);
       return;
     }
@@ -122,26 +123,38 @@ export default function FarmerBookingsPage() {
 
     const list = (data as BookingWithEquipment[]) ?? [];
     setBookings(list);
-    setUsingDemoData(false);
+
+    const needsRescue = list.some(
+      (b) => b.status === 'rejected' || b.status === 'cancelled_by_owner' || b.status === 'expired'
+    );
 
     const unlockedOwnerIds = Array.from(
       new Set(list.filter((b) => isContactUnlocked(b.status)).map((b) => b.owner_id))
     );
 
-    if (unlockedOwnerIds.length > 0) {
-      const { data: contacts } = await supabase
-        .from('private_contacts')
-        .select('*')
-        .in('user_id', unlockedOwnerIds);
+    const [contactsRes, catalogRes] = await Promise.all([
+      unlockedOwnerIds.length > 0
+        ? supabase.from('private_contacts').select('*').in('user_id', unlockedOwnerIds)
+        : Promise.resolve({ data: [] as PrivateContact[] }),
+      needsRescue
+        ? supabase.from('equipment').select('*').eq('is_active', true).limit(40)
+        : Promise.resolve({ data: [] as EquipmentListingItem[] }),
+    ]);
 
-      const map: Record<string, PrivateContact> = {};
-      for (const c of (contacts as PrivateContact[] | null) ?? []) {
-        map[c.user_id] = c;
-      }
-      setUnlockedContacts(map);
-    } else {
-      setUnlockedContacts({});
+    const map: Record<string, PrivateContact> = {};
+    for (const c of (contactsRes.data as PrivateContact[] | null) ?? []) {
+      map[c.user_id] = c;
     }
+    setUnlockedContacts(map);
+
+    const mappedCatalog: EquipmentListingItem[] = (
+      (catalogRes.data as EquipmentListingItem[] | null) ?? []
+    ).map((eq) => ({
+      ...eq,
+      distance_km: eq.distance_km ?? 0,
+      is_available_for_window: null,
+    }));
+    setActiveCatalog(mappedCatalog);
 
     setLoading(false);
   }, []);
@@ -301,7 +314,7 @@ export default function FarmerBookingsPage() {
 
   const handleTransition = async (bookingId: string, nextStatus: BookingStatus) => {
     const supabase = createClient();
-    if (!supabase) return;
+    if (!supabase || !userId) return;
     setBusyId(bookingId);
     setError(null);
 
@@ -338,8 +351,8 @@ export default function FarmerBookingsPage() {
     }
 
     const supabase = createClient();
-    if (!supabase || !userId || usingDemoData) {
-      setNotice(`${t(lang, 'reviewSavedNotice')} (DEMO DATA Preview)`);
+    if (!supabase || !userId) {
+      setError(t(lang, 'authRequiredNotice'));
       return;
     }
 
@@ -379,10 +392,8 @@ export default function FarmerBookingsPage() {
     }
 
     const supabase = createClient();
-    if (!supabase || !userId || usingDemoData) {
-      setNotice(`${t(lang, 'reportSavedNotice')} (DEMO DATA Preview)`);
-      setReportTargetId(null);
-      setReportDetails('');
+    if (!supabase || !userId) {
+      setError(t(lang, 'authRequiredNotice'));
       return;
     }
 
@@ -433,19 +444,6 @@ export default function FarmerBookingsPage() {
             </Link>
           </div>
         </header>
-
-        {usingDemoData && (
-          <div
-            className="rounded-xl border p-4 text-base font-medium"
-            style={{
-              backgroundColor: colors.statusWarningBg,
-              borderColor: colors.gold500,
-              color: colors.statusWarning,
-            }}
-          >
-            {t(lang, 'demoDataBanner')}
-          </div>
-        )}
 
         {!isOnline && (
           <div
@@ -518,7 +516,7 @@ export default function FarmerBookingsPage() {
                 <div className="flex flex-wrap gap-3">
                   {!userId ? (
                     <Link
-                      href="/login"
+                      href="/login?next=/bookings"
                       className="min-h-[44px] inline-flex items-center rounded-lg px-4 py-2 text-base font-semibold"
                       style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
                     >
@@ -607,24 +605,74 @@ export default function FarmerBookingsPage() {
           </form>
         )}
 
-        {/* Bookings List */}
-        {loading ? (
+        {!configured ? (
+          <section
+            className="rounded-xl border p-6 space-y-2"
+            style={{
+              backgroundColor: colors.statusWarningBg,
+              borderColor: colors.gold500,
+              color: colors.statusWarning,
+            }}
+          >
+            <h2 className="text-lg font-semibold">{t(lang, 'supabaseNotConfiguredTitle')}</h2>
+            <p className="text-base">{t(lang, 'supabaseNotConfiguredBody')}</p>
+          </section>
+        ) : loading ? (
           <div
             className="h-48 animate-pulse rounded-xl border"
             style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
           />
+        ) : !userId ? (
+          <section
+            className="rounded-xl border p-8 text-center space-y-4"
+            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+          >
+            <Lock className="w-8 h-8 mx-auto" style={{ color: colors.forest700 }} aria-hidden="true" />
+            <p className="text-lg font-medium">{t(lang, 'authRequiredNotice')}</p>
+            <div className="flex flex-wrap justify-center gap-3">
+              <Link
+                href="/login?next=/bookings"
+                className="min-h-[48px] inline-flex items-center justify-center rounded-lg px-5 py-2.5 text-base font-bold"
+                style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+              >
+                {t(lang, 'signIn')}
+              </Link>
+              <Link
+                href="/login?mode=signup&next=/bookings"
+                className="min-h-[48px] inline-flex items-center justify-center rounded-lg border px-5 py-2.5 text-base font-semibold"
+                style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600, color: colors.ink900 }}
+              >
+                Create Account
+              </Link>
+            </div>
+          </section>
+        ) : bookings.length === 0 ? (
+          <section
+            className="rounded-xl border p-8 text-center space-y-4"
+            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+          >
+            <p className="text-lg font-medium">No bookings yet.</p>
+            <p className="text-base" style={{ color: colors.sage600 }}>
+              Find nearby tractors, rotavators, or sprayers and submit your first booking request.
+            </p>
+            <Link
+              href="/explore"
+              className="min-h-[48px] inline-flex items-center justify-center rounded-lg px-5 py-2.5 text-base font-bold"
+              style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+            >
+              {t(lang, 'exploreTitle')}
+            </Link>
+          </section>
         ) : (
           <section className="space-y-4">
             {bookings.map((booking) => {
               const contactUnlocked = isContactUnlocked(booking.status);
               const contact = contactUnlocked ? unlockedContacts[booking.owner_id] : undefined;
-              const displayPhone =
-                contact?.phone_e164 ?? (usingDemoData ? '+91 98000 00201' : null);
-              const displayWhatsapp =
-                contact?.whatsapp_e164 ?? contact?.phone_e164 ?? (usingDemoData ? '+919800000201' : null);
+              const displayPhone = contact?.phone_e164 ?? null;
+              const displayWhatsapp = contact?.whatsapp_e164 ?? contact?.phone_e164 ?? null;
               const showRentalPass =
                 booking.status === 'accepted' || booking.status === 'in_progress';
-              const rescueMatches = findRescueAlternatives(booking, DEMO_EQUIPMENT_CATALOG);
+              const rescueMatches = findRescueAlternatives(booking, activeCatalog);
 
               return (
                 <article
@@ -723,10 +771,7 @@ export default function FarmerBookingsPage() {
                             style={{ backgroundColor: colors.forest900, color: colors.ivory50 }}
                           >
                             <Phone className="w-4 h-4" aria-hidden="true" />
-                            <span>
-                              {displayPhone}
-                              {usingDemoData ? ' (DEMO)' : ''}
-                            </span>
+                            <span>{displayPhone}</span>
                           </a>
                           {displayWhatsapp && (
                             <a
@@ -788,8 +833,7 @@ export default function FarmerBookingsPage() {
                             <div>
                               <p className="text-base font-semibold">{alt.title}</p>
                               <p className="text-sm tabular-nums" style={{ color: colors.sage600 }}>
-                                {alt.village} · {alt.distance_km.toFixed(1)} km ·{' '}
-                                {formatPaiseToInr(alt.hourly_rate_paise)}
+                                {alt.village} · {formatPaiseToInr(alt.hourly_rate_paise)}
                                 {t(lang, 'perHour')}
                               </p>
                             </div>
@@ -860,23 +904,22 @@ export default function FarmerBookingsPage() {
 
                   {/* Actions */}
                   <div className="flex flex-wrap gap-3 pt-1">
-                    {!usingDemoData &&
-                      (booking.status === 'pending' || booking.status === 'accepted') && (
-                        <button
-                          type="button"
-                          disabled={busyId === booking.id}
-                          onClick={() => void handleTransition(booking.id, 'cancelled_by_farmer')}
-                          className="min-h-[44px] rounded-lg border px-4 py-2 text-base font-medium"
-                          style={{
-                            backgroundColor: colors.ivory50,
-                            borderColor: colors.statusDanger,
-                            color: colors.statusDanger,
-                          }}
-                        >
-                          {t(lang, 'cancelBookingBtn')}
-                        </button>
-                      )}
-                    {!usingDemoData && booking.status === 'in_progress' && (
+                    {(booking.status === 'pending' || booking.status === 'accepted') && (
+                      <button
+                        type="button"
+                        disabled={busyId === booking.id}
+                        onClick={() => void handleTransition(booking.id, 'cancelled_by_farmer')}
+                        className="min-h-[44px] rounded-lg border px-4 py-2 text-base font-medium"
+                        style={{
+                          backgroundColor: colors.ivory50,
+                          borderColor: colors.statusDanger,
+                          color: colors.statusDanger,
+                        }}
+                      >
+                        {t(lang, 'cancelBookingBtn')}
+                      </button>
+                    )}
+                    {booking.status === 'in_progress' && (
                       <button
                         type="button"
                         disabled={busyId === booking.id}
@@ -908,47 +951,49 @@ export default function FarmerBookingsPage() {
         )}
 
         {/* KhetCluster Voluntary Neighborhood Coordination Card */}
-        <section
-          className="rounded-xl border p-5 space-y-3"
-          style={{ backgroundColor: colors.ivory100, borderColor: colors.sage600 }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="inline-flex items-center gap-2 text-lg font-bold">
-              <Users className="w-5 h-5" style={{ color: colors.forest700 }} aria-hidden="true" />
-              <span>{t(lang, 'khetClusterTitle')}</span>
-            </h2>
-            <span
-              className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-bold"
+        {userId && (
+          <section
+            className="rounded-xl border p-5 space-y-3"
+            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage600 }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="inline-flex items-center gap-2 text-lg font-bold">
+                <Users className="w-5 h-5" style={{ color: colors.forest700 }} aria-hidden="true" />
+                <span>{t(lang, 'khetClusterTitle')}</span>
+              </h2>
+              <span
+                className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-bold"
+                style={{
+                  backgroundColor: colors.statusWarningBg,
+                  borderColor: colors.gold500,
+                  color: colors.statusWarning,
+                }}
+              >
+                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{t(lang, 'khetClusterBetaTag')}</span>
+              </span>
+            </div>
+            <p className="text-base" style={{ color: colors.sage600 }}>
+              {t(lang, 'khetClusterBody')}
+            </p>
+            <button
+              type="button"
+              onClick={handleToggleClusterOptIn}
+              aria-pressed={clusterOptIn}
+              className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-base font-semibold"
               style={{
-                backgroundColor: colors.statusWarningBg,
-                borderColor: colors.gold500,
-                color: colors.statusWarning,
+                backgroundColor: clusterOptIn ? colors.statusSuccessBg : colors.forest700,
+                borderColor: clusterOptIn ? colors.statusSuccess : colors.forest700,
+                color: clusterOptIn ? colors.statusSuccess : colors.ivory50,
               }}
             >
-              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{t(lang, 'khetClusterBetaTag')}</span>
-            </span>
-          </div>
-          <p className="text-base" style={{ color: colors.sage600 }}>
-            {t(lang, 'khetClusterBody')}
-          </p>
-          <button
-            type="button"
-            onClick={handleToggleClusterOptIn}
-            aria-pressed={clusterOptIn}
-            className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-base font-semibold"
-            style={{
-              backgroundColor: clusterOptIn ? colors.statusSuccessBg : colors.forest700,
-              borderColor: clusterOptIn ? colors.statusSuccess : colors.forest700,
-              color: clusterOptIn ? colors.statusSuccess : colors.ivory50,
-            }}
-          >
-            <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-            <span>
-              {clusterOptIn ? t(lang, 'khetClusterOptedIn') : t(lang, 'khetClusterOptIn')}
-            </span>
-          </button>
-        </section>
+              <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+              <span>
+                {clusterOptIn ? t(lang, 'khetClusterOptedIn') : t(lang, 'khetClusterOptIn')}
+              </span>
+            </button>
+          </section>
+        )}
       </div>
     </div>
   );

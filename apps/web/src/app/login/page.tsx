@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { KeyRound, Mail, Phone, ShieldCheck } from 'lucide-react';
+import { KeyRound, Mail, Phone, ShieldCheck, UserPlus } from 'lucide-react';
 import { t, type PreferredLanguage } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
 import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
@@ -10,7 +10,8 @@ import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import { createClient } from '@/lib/supabase/client';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
 
-type AuthTab = 'otp' | 'email';
+type AuthMode = 'signin' | 'signup';
+type SignInMethod = 'email' | 'otp';
 
 function readCookieLang(): PreferredLanguage {
   if (typeof document === 'undefined') return 'gu';
@@ -18,6 +19,11 @@ function readCookieLang(): PreferredLanguage {
     .split('; ')
     .find((row) => row.startsWith(`${LANGUAGE_COOKIE_NAME}=`));
   return normalizeLanguage(match?.split('=')[1]);
+}
+
+function getSafeNextPath(raw: string | null): string | null {
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return null;
+  return raw;
 }
 
 function GoogleMark() {
@@ -46,12 +52,20 @@ function GoogleMark() {
 export default function LoginPage() {
   const router = useRouter();
   const [lang, setLang] = useState<PreferredLanguage>('gu');
-  const [tab, setTab] = useState<AuthTab>('otp');
+  const [mode, setMode] = useState<AuthMode>('signin');
+  const [method, setMethod] = useState<SignInMethod>('email');
+  const [nextPath, setNextPath] = useState<string | null>(null);
+
+  // Sign In / Sign Up shared fields
+  const [fullName, setFullName] = useState('');
+  const [signupRole, setSignupRole] = useState<'farmer' | 'owner'>('farmer');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -59,11 +73,15 @@ export default function LoginPage() {
   const configured = isSupabaseConfigured();
 
   useEffect(() => {
-    setLang(readCookieLang());
+    const initialLang = readCookieLang();
+    setLang(initialLang);
     const params = new URLSearchParams(window.location.search);
-    const errParam = params.get('error');
-    if (errParam) {
-      setError(t(readCookieLang(), 'googleSignInError'));
+    if (params.get('mode') === 'signup') {
+      setMode('signup');
+    }
+    setNextPath(getSafeNextPath(params.get('next')));
+    if (params.get('error')) {
+      setError(t(initialLang, 'googleSignInError'));
     }
 
     const onLangChange = (ev: Event) => {
@@ -73,6 +91,138 @@ export default function LoginPage() {
     window.addEventListener(LANGUAGE_CHANGE_EVENT, onLangChange);
     return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLangChange);
   }, []);
+
+  const routeAfterAuth = async () => {
+    const supabase = createClient();
+    if (!supabase) {
+      router.push('/');
+      return;
+    }
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      router.push('/onboarding');
+      return;
+    }
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('role')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    if (!profile) {
+      router.push('/onboarding');
+    } else if (nextPath) {
+      router.push(nextPath);
+    } else if (profile.role === 'admin') {
+      router.push('/admin');
+    } else if (profile.role === 'coordinator') {
+      router.push('/coordinator');
+    } else if (profile.role === 'owner') {
+      router.push('/owner/equipment');
+    } else {
+      router.push('/explore');
+    }
+    router.refresh();
+  };
+
+  const handleGoogleSignIn = async () => {
+    const supabase = createClient();
+    if (!supabase) return;
+    setBusy(true);
+    setError(null);
+    const callbackUrl = new URL('/auth/callback', window.location.origin);
+    if (nextPath) callbackUrl.searchParams.set('next', nextPath);
+    const { error: oauthError } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: callbackUrl.toString() },
+    });
+    if (oauthError) {
+      setBusy(false);
+      setError(oauthError.message || t(lang, 'googleSignInError'));
+    }
+  };
+
+  const handleEmailSignIn = async (e: FormEvent) => {
+    e.preventDefault();
+    const supabase = createClient();
+    if (!supabase) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+
+    const { error: signInError } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    setBusy(false);
+
+    if (signInError) {
+      setError(signInError.message);
+      return;
+    }
+    await routeAfterAuth();
+  };
+
+  const handleEmailSignUp = async (e: FormEvent) => {
+    e.preventDefault();
+    const supabase = createClient();
+    if (!supabase) return;
+
+    setError(null);
+    setNotice(null);
+
+    if (fullName.trim().length < 2) {
+      setError('Please enter your full name.');
+      return;
+    }
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+
+    setBusy(true);
+    const callbackUrl = new URL('/auth/callback', window.location.origin);
+    callbackUrl.searchParams.set('next', '/onboarding');
+
+    const { data, error: signUpError } = await supabase.auth.signUp({
+      email: email.trim(),
+      password,
+      options: {
+        emailRedirectTo: callbackUrl.toString(),
+        data: {
+          full_name: fullName.trim(),
+          role: signupRole,
+          preferred_language: lang,
+        },
+      },
+    });
+    setBusy(false);
+
+    if (signUpError) {
+      setError(signUpError.message);
+      return;
+    }
+
+    if (data.session) {
+      router.push('/onboarding');
+      router.refresh();
+      return;
+    }
+
+    setNotice(
+      lang === 'gu'
+        ? 'ખાતું બનાવાયું છે! કૃપા કરીને તમારા ઇમેઇલ પર આવેલી કન્ફર્મેશન લિંક ખોલીને સાઇન ઇન કરો.'
+        : lang === 'hi'
+          ? 'खाता बन गया है! कृपया अपने ईमेल पर भेजे गए कन्फर्मेशन लिंक को खोलें और साइन इन करें।'
+          : 'Account created! Please open the verification link sent to your email, then complete your profile.'
+    );
+  };
 
   const handleSendOtp = async (e: FormEvent) => {
     e.preventDefault();
@@ -111,58 +261,17 @@ export default function LoginPage() {
       setError(verifyError.message);
       return;
     }
-    router.push('/onboarding');
-    router.refresh();
+    await routeAfterAuth();
   };
 
-  const handleEmailSignIn = async (e: FormEvent) => {
-    e.preventDefault();
-    const supabase = createClient();
-    if (!supabase) return;
-    setBusy(true);
-    setError(null);
-
-    const { error: signInError } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    setBusy(false);
-
-    if (signInError) {
-      setError(signInError.message);
-      return;
-    }
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    const { data: profile } = user
-      ? await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle()
-      : { data: null };
-    router.push(profile?.role === 'admin' ? '/admin' : '/onboarding');
-    router.refresh();
-  };
-
-  const handleGoogleSignIn = async () => {
-    const supabase = createClient();
-    if (!supabase) return;
-    setBusy(true);
-    setError(null);
-    const { error: oauthError } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: `${window.location.origin}/auth/callback` },
-    });
-    if (oauthError) {
-      setBusy(false);
-      setError(t(lang, 'googleSignInError'));
-    }
-  };
+  const signUpLabel = lang === 'gu' ? 'નવું ખાતું બનાવો' : lang === 'hi' ? 'साइन अप करें' : 'Create Account';
 
   return (
     <div
       className="min-h-screen px-4 py-8 sm:px-6"
       style={{ backgroundColor: colors.ivory50, color: colors.ink900 }}
     >
-      <div className="mx-auto max-w-xl space-y-6">
+      <div className="mx-auto max-w-lg space-y-6">
         <header
           className="rounded-xl border p-6"
           style={{
@@ -171,9 +280,12 @@ export default function LoginPage() {
             color: colors.ivory50,
           }}
         >
-          <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider" style={{ color: colors.gold500 }}>
+          <p
+            className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider"
+            style={{ color: colors.gold500 }}
+          >
             <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-            <span>{t(lang, 'signIn')}</span>
+            <span>{mode === 'signup' ? signUpLabel : t(lang, 'signIn')}</span>
           </p>
           <h1 className="mt-1 text-2xl font-bold sm:text-3xl">{t(lang, 'appName')}</h1>
           <p className="mt-1 text-base" style={{ color: colors.sage200 }}>
@@ -198,10 +310,52 @@ export default function LoginPage() {
             className="rounded-xl border p-6 space-y-5"
             style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
           >
+            {/* Primary Mode Toggle: Sign In vs Sign Up */}
+            <div
+              className="grid grid-cols-2 gap-1.5 p-1 rounded-xl border"
+              style={{ backgroundColor: colors.ivory50, borderColor: colors.sage200 }}
+              role="tablist"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'signin'}
+                onClick={() => {
+                  setMode('signin');
+                  setError(null);
+                  setNotice(null);
+                }}
+                className="min-h-[44px] rounded-lg px-3 py-2 text-base font-bold transition-colors"
+                style={{
+                  backgroundColor: mode === 'signin' ? colors.forest900 : 'transparent',
+                  color: mode === 'signin' ? colors.ivory50 : colors.ink900,
+                }}
+              >
+                {t(lang, 'signIn')}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'signup'}
+                onClick={() => {
+                  setMode('signup');
+                  setError(null);
+                  setNotice(null);
+                }}
+                className="min-h-[44px] rounded-lg px-3 py-2 text-base font-bold transition-colors"
+                style={{
+                  backgroundColor: mode === 'signup' ? colors.forest900 : 'transparent',
+                  color: mode === 'signup' ? colors.ivory50 : colors.ink900,
+                }}
+              >
+                {signUpLabel}
+              </button>
+            </div>
+
             {error && (
               <p
                 role="alert"
-                className="rounded-lg p-3 text-base font-medium"
+                className="rounded-lg p-3.5 text-base font-medium"
                 style={{ backgroundColor: colors.statusDangerBg, color: colors.statusDanger }}
               >
                 {error}
@@ -211,18 +365,19 @@ export default function LoginPage() {
             {notice && (
               <p
                 role="status"
-                className="rounded-lg p-3 text-base font-medium"
+                className="rounded-lg p-3.5 text-base font-medium"
                 style={{ backgroundColor: colors.statusSuccessBg, color: colors.statusSuccess }}
               >
                 {notice}
               </p>
             )}
 
+            {/* Google Sign-In / Sign-Up via Supabase OAuth */}
             <button
               type="button"
               disabled={busy}
               onClick={() => void handleGoogleSignIn()}
-              className="min-h-[48px] w-full inline-flex items-center justify-center gap-3 rounded-lg border-2 px-4 py-3 text-base font-semibold disabled:opacity-60"
+              className="min-h-[48px] w-full inline-flex items-center justify-center gap-3 rounded-lg border-2 px-4 py-3 text-base font-bold disabled:opacity-60 transition-colors"
               style={{
                 backgroundColor: colors.ivory50,
                 borderColor: colors.forest700,
@@ -239,178 +394,100 @@ export default function LoginPage() {
               <span className="h-px flex-1" style={{ backgroundColor: colors.sage200 }} />
             </div>
 
-            <div className="flex gap-2" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'otp'}
-                onClick={() => {
-                  setTab('otp');
-                  setError(null);
-                }}
-                className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-base font-semibold"
-                style={{
-                  backgroundColor: tab === 'otp' ? colors.forest700 : colors.ivory50,
-                  borderColor: colors.forest700,
-                  color: tab === 'otp' ? colors.ivory50 : colors.ink900,
-                }}
-              >
-                <Phone className="w-4 h-4" aria-hidden="true" />
-                <span>{t(lang, 'phoneOtpTab')}</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'email'}
-                onClick={() => {
-                  setTab('email');
-                  setError(null);
-                }}
-                className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-base font-semibold"
-                style={{
-                  backgroundColor: tab === 'email' ? colors.forest700 : colors.ivory50,
-                  borderColor: colors.forest700,
-                  color: tab === 'email' ? colors.ivory50 : colors.ink900,
-                }}
-              >
-                <Mail className="w-4 h-4" aria-hidden="true" />
-                <span>{t(lang, 'demoEmailTab')}</span>
-              </button>
-            </div>
-
-            {tab === 'otp' ? (
-              <div className="space-y-4">
-                <form onSubmit={handleSendOtp} className="space-y-4">
-                  <div>
-                    <label htmlFor="phone-input" className="block text-base font-medium">
-                      {t(lang, 'phoneLabel')}
-                    </label>
-                    <input
-                      id="phone-input"
-                      type="tel"
-                      required
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder={t(lang, 'phonePlaceholder')}
-                      className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
-                      style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="min-h-[48px] w-full rounded-lg px-4 py-3 text-base font-semibold disabled:opacity-60"
-                    style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
-                  >
-                    {t(lang, 'sendOtp')}
-                  </button>
-                </form>
-
-                {otpSent && (
-                  <form
-                    onSubmit={handleVerifyOtp}
-                    className="space-y-4 border-t pt-4"
-                    style={{ borderColor: colors.sage200 }}
-                  >
-                    <div>
-                      <label htmlFor="otp-input" className="block text-base font-medium">
-                        {t(lang, 'otpLabel')}
-                      </label>
-                      <input
-                        id="otp-input"
-                        type="text"
-                        inputMode="numeric"
-                        required
-                        value={otp}
-                        onChange={(e) => setOtp(e.target.value)}
-                        placeholder="123456"
-                        className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
-                        style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={busy}
-                      className="min-h-[48px] w-full rounded-lg px-4 py-3 text-base font-semibold disabled:opacity-60"
-                      style={{ backgroundColor: colors.forest900, color: colors.ivory50 }}
-                    >
-                      {t(lang, 'verifyOtp')}
-                    </button>
-                  </form>
-                )}
-              </div>
-            ) : (
-              <form onSubmit={handleEmailSignIn} className="space-y-4">
+            {mode === 'signup' ? (
+              <form onSubmit={handleEmailSignUp} className="space-y-4">
                 <div>
-                  <p className="text-sm font-medium" style={{ color: colors.sage600 }}>
-                    {t(lang, 'demoQuickFill')}
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setEmail('ramesh.farmer@demo.khetrio.in')}
-                      className="min-h-[44px] rounded-lg border px-3 py-2 text-sm font-medium"
-                      style={{
-                        backgroundColor: colors.gold100,
-                        borderColor: colors.gold500,
-                        color: colors.ink900,
-                      }}
-                    >
-                      {t(lang, 'demoFarmerLabel')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEmail('admin@demo.khetrio.in')}
-                      className="min-h-[44px] rounded-lg border px-3 py-2 text-sm font-medium"
-                      style={{
-                        backgroundColor: colors.gold100,
-                        borderColor: colors.gold500,
-                        color: colors.ink900,
-                      }}
-                    >
-                      {t(lang, 'adminDemoLabel')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEmail('harshad.owner@demo.khetrio.in')}
-                      className="min-h-[44px] rounded-lg border px-3 py-2 text-sm font-medium"
-                      style={{
-                        backgroundColor: colors.gold100,
-                        borderColor: colors.gold500,
-                        color: colors.ink900,
-                      }}
-                    >
-                      {t(lang, 'demoOwnerLabel')}
-                    </button>
-                  </div>
+                  <label htmlFor="signup-name" className="block text-base font-medium">
+                    {t(lang, 'fullNameLabel')}
+                  </label>
+                  <input
+                    id="signup-name"
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="e.g. Rameshbhai Patel"
+                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                  />
                 </div>
 
+                <fieldset className="space-y-2">
+                  <legend className="text-base font-medium">{t(lang, 'roleLabel')}</legend>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(['farmer', 'owner'] as const).map((r) => {
+                      const active = signupRole === r;
+                      return (
+                        <button
+                          key={r}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setSignupRole(r)}
+                          className="min-h-[44px] rounded-lg border px-3 py-2 text-sm font-bold"
+                          style={{
+                            backgroundColor: active ? colors.forest700 : colors.ivory50,
+                            borderColor: active ? colors.forest700 : colors.sage600,
+                            color: active ? colors.ivory50 : colors.ink900,
+                          }}
+                        >
+                          {r === 'farmer' ? t(lang, 'roleFarmer') : t(lang, 'roleOwner')}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+
                 <div>
-                  <label htmlFor="email-input" className="block text-base font-medium">
+                  <label htmlFor="signup-email" className="block text-base font-medium">
                     {t(lang, 'emailLabel')}
                   </label>
                   <input
-                    id="email-input"
+                    id="signup-email"
                     type="email"
                     required
+                    autoComplete="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="ramesh.farmer@demo.khetrio.in"
+                    placeholder="you@example.com"
                     className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
                     style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="password-input" className="block text-base font-medium">
+                  <label htmlFor="signup-password" className="block text-base font-medium">
                     {t(lang, 'passwordLabel')}
                   </label>
                   <input
-                    id="password-input"
+                    id="signup-password"
                     type="password"
                     required
+                    minLength={8}
+                    autoComplete="new-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    placeholder="At least 8 characters"
+                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="signup-confirm" className="block text-base font-medium">
+                    {lang === 'gu'
+                      ? 'પાસવર્ડ ફરી લખો'
+                      : lang === 'hi'
+                        ? 'पासवर्ड की पुष्टि करें'
+                        : 'Confirm Password'}
+                  </label>
+                  <input
+                    id="signup-confirm"
+                    type="password"
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
                     className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
                     style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                   />
@@ -419,13 +496,160 @@ export default function LoginPage() {
                 <button
                   type="submit"
                   disabled={busy}
-                  className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-3 text-base font-semibold disabled:opacity-60"
+                  className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-3 text-base font-bold disabled:opacity-60"
                   style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
                 >
-                  <KeyRound className="w-4 h-4" aria-hidden="true" />
-                  <span>{t(lang, 'signInWithEmail')}</span>
+                  <UserPlus className="w-4 h-4" aria-hidden="true" />
+                  <span>{signUpLabel}</span>
                 </button>
               </form>
+            ) : (
+              <div className="space-y-4">
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={method === 'email'}
+                    onClick={() => {
+                      setMethod('email');
+                      setError(null);
+                    }}
+                    className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold"
+                    style={{
+                      backgroundColor: method === 'email' ? colors.forest700 : colors.ivory50,
+                      borderColor: colors.forest700,
+                      color: method === 'email' ? colors.ivory50 : colors.ink900,
+                    }}
+                  >
+                    <Mail className="w-4 h-4" aria-hidden="true" />
+                    <span>{t(lang, 'emailLabel')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={method === 'otp'}
+                    onClick={() => {
+                      setMethod('otp');
+                      setError(null);
+                    }}
+                    className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold"
+                    style={{
+                      backgroundColor: method === 'otp' ? colors.forest700 : colors.ivory50,
+                      borderColor: colors.forest700,
+                      color: method === 'otp' ? colors.ivory50 : colors.ink900,
+                    }}
+                  >
+                    <Phone className="w-4 h-4" aria-hidden="true" />
+                    <span>{t(lang, 'phoneOtpTab')}</span>
+                  </button>
+                </div>
+
+                {method === 'email' ? (
+                  <form onSubmit={handleEmailSignIn} className="space-y-4">
+                    <div>
+                      <label htmlFor="email-input" className="block text-base font-medium">
+                        {t(lang, 'emailLabel')}
+                      </label>
+                      <input
+                        id="email-input"
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="you@example.com"
+                        className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                        style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="password-input" className="block text-base font-medium">
+                        {t(lang, 'passwordLabel')}
+                      </label>
+                      <input
+                        id="password-input"
+                        type="password"
+                        required
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                        style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-3 text-base font-bold disabled:opacity-60"
+                      style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                    >
+                      <KeyRound className="w-4 h-4" aria-hidden="true" />
+                      <span>{t(lang, 'signIn')}</span>
+                    </button>
+                  </form>
+                ) : (
+                  <div className="space-y-4">
+                    <form onSubmit={handleSendOtp} className="space-y-4">
+                      <div>
+                        <label htmlFor="phone-input" className="block text-base font-medium">
+                          {t(lang, 'phoneLabel')}
+                        </label>
+                        <input
+                          id="phone-input"
+                          type="tel"
+                          required
+                          value={phone}
+                          onChange={(e) => setPhone(e.target.value)}
+                          placeholder={t(lang, 'phonePlaceholder')}
+                          className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
+                          style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        className="min-h-[48px] w-full rounded-lg px-4 py-3 text-base font-bold disabled:opacity-60"
+                        style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                      >
+                        {t(lang, 'sendOtp')}
+                      </button>
+                    </form>
+
+                    {otpSent && (
+                      <form
+                        onSubmit={handleVerifyOtp}
+                        className="space-y-4 border-t pt-4"
+                        style={{ borderColor: colors.sage200 }}
+                      >
+                        <div>
+                          <label htmlFor="otp-input" className="block text-base font-medium">
+                            {t(lang, 'otpLabel')}
+                          </label>
+                          <input
+                            id="otp-input"
+                            type="text"
+                            inputMode="numeric"
+                            required
+                            value={otp}
+                            onChange={(e) => setOtp(e.target.value)}
+                            placeholder="123456"
+                            className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
+                            style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={busy}
+                          className="min-h-[48px] w-full rounded-lg px-4 py-3 text-base font-bold disabled:opacity-60"
+                          style={{ backgroundColor: colors.forest900, color: colors.ivory50 }}
+                        >
+                          {t(lang, 'verifyOtp')}
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </section>
         )}

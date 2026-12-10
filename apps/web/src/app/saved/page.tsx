@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { BookmarkX, MapPin, ShieldCheck } from 'lucide-react';
+import { BookmarkX, Lock, MapPin, ShieldCheck } from 'lucide-react';
 import {
-  DEMO_EQUIPMENT_CATALOG,
   computeFairRateComparison,
   formatPaiseToInr,
   getAvailabilityPulseStatus,
@@ -17,6 +16,7 @@ import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import { fetchSavedEquipmentIds, toggleSavedEquipmentId } from '@/lib/saved-equipment';
 import { createClient } from '@/lib/supabase/client';
+import { isSupabaseConfigured } from '@/lib/supabase/env';
 
 function readCookieLang(): PreferredLanguage {
   if (typeof document === 'undefined') return 'gu';
@@ -27,39 +27,64 @@ function readCookieLang(): PreferredLanguage {
 }
 
 export default function SavedEquipmentPage() {
+  const configured = isSupabaseConfigured();
   const [lang, setLang] = useState<PreferredLanguage>('gu');
   const [items, setItems] = useState<EquipmentListingItem[]>([]);
-  const [usingLocal, setUsingLocal] = useState(true);
+  const [peerCatalog, setPeerCatalog] = useState<EquipmentListingItem[]>([]);
+  const [authenticated, setAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const loadSaved = useCallback(async () => {
     setLoading(true);
-    const { ids, usingLocal: localMode } = await fetchSavedEquipmentIds();
-    setUsingLocal(localMode);
+    setError(null);
 
-    if (ids.length === 0) {
+    const { ids, authenticated: isAuthed } = await fetchSavedEquipmentIds();
+    setAuthenticated(isAuthed);
+
+    if (!isAuthed || ids.length === 0) {
       setItems([]);
+      setPeerCatalog([]);
       setLoading(false);
       return;
     }
 
     const supabase = createClient();
-    if (supabase && !localMode) {
-      const { data } = await supabase.from('equipment').select('*').in('id', ids);
-      if (data && data.length > 0) {
-        const mapped: EquipmentListingItem[] = (data as EquipmentListingItem[]).map((eq) => ({
-          ...eq,
-          distance_km: eq.distance_km ?? 0,
-          is_available_for_window: null,
-        }));
-        setItems(mapped);
-        setLoading(false);
-        return;
-      }
+    if (!supabase) {
+      setItems([]);
+      setLoading(false);
+      return;
     }
 
-    const matched = DEMO_EQUIPMENT_CATALOG.filter((item) => ids.includes(item.id));
-    setItems(matched);
+    const [{ data: savedRows, error: savedError }, { data: activeRows }] = await Promise.all([
+      supabase.from('equipment').select('*').in('id', ids),
+      supabase.from('equipment').select('*').eq('is_active', true).limit(100),
+    ]);
+
+    if (savedError) {
+      setError(savedError.message);
+      setItems([]);
+      setLoading(false);
+      return;
+    }
+
+    const mappedSaved: EquipmentListingItem[] = ((savedRows ?? []) as EquipmentListingItem[]).map(
+      (eq) => ({
+        ...eq,
+        distance_km: eq.distance_km ?? 0,
+        is_available_for_window: null,
+      })
+    );
+    const mappedPeers: EquipmentListingItem[] = ((activeRows ?? []) as EquipmentListingItem[]).map(
+      (eq) => ({
+        ...eq,
+        distance_km: eq.distance_km ?? 0,
+        is_available_for_window: null,
+      })
+    );
+
+    setItems(mappedSaved);
+    setPeerCatalog(mappedPeers);
     setLoading(false);
   }, []);
 
@@ -75,7 +100,11 @@ export default function SavedEquipmentPage() {
   }, [loadSaved]);
 
   const handleRemove = async (equipmentId: string) => {
-    await toggleSavedEquipmentId(equipmentId, true);
+    const result = await toggleSavedEquipmentId(equipmentId, true);
+    if (result.error) {
+      setError(result.error);
+      return;
+    }
     setItems((prev) => prev.filter((item) => item.id !== equipmentId));
   };
 
@@ -90,21 +119,29 @@ export default function SavedEquipmentPage() {
         </p>
       </div>
 
-      {usingLocal && (
-        <div
-          role="status"
-          className="rounded-xl border p-4 text-sm font-semibold"
+      {error && (
+        <p
+          role="alert"
+          className="rounded-xl p-4 text-base font-medium"
+          style={{ backgroundColor: colors.statusDangerBg, color: colors.statusDanger }}
+        >
+          {error}
+        </p>
+      )}
+
+      {!configured ? (
+        <section
+          className="rounded-xl border p-6 space-y-2"
           style={{
             backgroundColor: colors.statusWarningBg,
             borderColor: colors.gold500,
             color: colors.statusWarning,
           }}
         >
-          DEMO DATA / Local device bookmarks active. Sign in with Supabase configured to sync across Web and Android.
-        </div>
-      )}
-
-      {loading ? (
+          <h2 className="text-lg font-semibold">{t(lang, 'supabaseNotConfiguredTitle')}</h2>
+          <p className="text-base">{t(lang, 'supabaseNotConfiguredBody')}</p>
+        </section>
+      ) : loading ? (
         <div className="grid gap-4 md:grid-cols-2">
           {[1, 2].map((s) => (
             <div
@@ -114,6 +151,30 @@ export default function SavedEquipmentPage() {
             />
           ))}
         </div>
+      ) : !authenticated ? (
+        <section
+          className="rounded-xl border p-8 text-center space-y-4"
+          style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+        >
+          <Lock className="w-8 h-8 mx-auto" style={{ color: colors.forest700 }} aria-hidden="true" />
+          <p className="text-lg font-medium">{t(lang, 'authRequiredNotice')}</p>
+          <div className="flex flex-wrap justify-center gap-3">
+            <Link
+              href="/login?next=/saved"
+              className="min-h-[48px] inline-flex items-center justify-center rounded-lg px-5 py-2.5 text-base font-bold"
+              style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+            >
+              {t(lang, 'signIn')}
+            </Link>
+            <Link
+              href="/login?mode=signup&next=/saved"
+              className="min-h-[48px] inline-flex items-center justify-center rounded-lg border px-5 py-2.5 text-base font-semibold"
+              style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600, color: colors.ink900 }}
+            >
+              Create Account
+            </Link>
+          </div>
+        </section>
       ) : items.length === 0 ? (
         <section
           className="rounded-xl border p-8 text-center space-y-4"
@@ -132,7 +193,7 @@ export default function SavedEquipmentPage() {
         <section className="grid gap-5 md:grid-cols-2">
           {items.map((item) => {
             const pulse = getAvailabilityPulseStatus(item.availability_confirmed_at);
-            const fairRate = computeFairRateComparison(item, DEMO_EQUIPMENT_CATALOG);
+            const fairRate = computeFairRateComparison(item, peerCatalog);
             return (
               <article
                 key={item.id}

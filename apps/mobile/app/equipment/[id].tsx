@@ -10,14 +10,13 @@ import {
 } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  DEMO_BOOKINGS,
-  DEMO_EQUIPMENT_CATALOG,
   computeFairRateComparison,
   computeOwnerReliability,
   formatPaiseToInr,
   getAvailabilityPulseStatus,
   t,
   type AvailabilityBlock,
+  type BookingStatus,
   type Equipment,
 } from '@khetrio/shared';
 import { colors, radii, spacing, touchTargets, typography } from '@khetrio/ui-tokens';
@@ -36,34 +35,32 @@ export default function EquipmentDetailScreen() {
     end?: string;
   }>();
   const router = useRouter();
-  const { lang, configured } = useAuth();
+  const { lang, user } = useAuth();
   const [equipment, setEquipment] = useState<Equipment | null>(null);
+  const [peers, setPeers] = useState<Equipment[]>([]);
+  const [ownerBookings, setOwnerBookings] = useState<
+    Array<{ owner_id: string; status: BookingStatus }>
+  >([]);
+  const [ownerReviews, setOwnerReviews] = useState<
+    Array<{ reviewee_id: string; rating: number }>
+  >([]);
   const [blocks, setBlocks] = useState<AvailabilityBlock[]>([]);
   const [loading, setLoading] = useState(true);
-  const [usingDemoData, setUsingDemoData] = useState(!configured);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
-    if (id) {
+    if (id && user) {
       void fetchMobileSavedEquipmentIds().then(({ ids }) => {
         setSaved(ids.includes(id));
       });
+    } else {
+      setSaved(false);
     }
 
     const supabase = getSupabaseClient();
-    const fallback = DEMO_EQUIPMENT_CATALOG.find((item) => item.id === id);
-
     if (!supabase || !id) {
-      if (fallback) {
-        setEquipment({
-          ...fallback,
-          is_active: true,
-          created_at: '2026-12-01T10:00:00Z',
-          updated_at: '2026-12-10T05:00:00Z',
-        });
-      }
-      setUsingDemoData(true);
+      setEquipment(null);
       setLoading(false);
       return;
     }
@@ -72,37 +69,41 @@ export default function EquipmentDetailScreen() {
       supabase.from('equipment').select('*').eq('id', id).maybeSingle(),
       supabase.from('availability_blocks').select('*').eq('equipment_id', id).limit(5),
     ])
-      .then(([eqRes, blkRes]) => {
-        if (eqRes.data) {
-          setEquipment(eqRes.data as Equipment);
-          setBlocks((blkRes.data as AvailabilityBlock[]) ?? []);
-          setUsingDemoData(false);
-        } else if (fallback) {
-          setEquipment({
-            ...fallback,
-            is_active: true,
-            created_at: '2026-12-01T10:00:00Z',
-            updated_at: '2026-12-10T05:00:00Z',
-          });
-          setUsingDemoData(true);
-        }
+      .then(async ([eqRes, blkRes]) => {
         if (eqRes.error) setError(eqRes.error.message);
+        if (eqRes.data) {
+          const eq = eqRes.data as Equipment;
+          setEquipment(eq);
+          setBlocks((blkRes.data as AvailabilityBlock[]) ?? []);
+
+          const [peerRes, bkRes, revRes] = await Promise.all([
+            supabase
+              .from('equipment')
+              .select('*')
+              .eq('is_active', true)
+              .eq('category', eq.category)
+              .limit(40),
+            supabase.from('bookings').select('owner_id, status').eq('owner_id', eq.owner_id),
+            supabase.from('reviews').select('reviewee_id, rating').eq('reviewee_id', eq.owner_id),
+          ]);
+          setPeers((peerRes.data as Equipment[] | null) ?? []);
+          setOwnerBookings(
+            (bkRes.data as Array<{ owner_id: string; status: BookingStatus }> | null) ?? []
+          );
+          setOwnerReviews(
+            (revRes.data as Array<{ reviewee_id: string; rating: number }> | null) ?? []
+          );
+        } else {
+          setEquipment(null);
+        }
         setLoading(false);
       })
       .catch((loadError: unknown) => {
         setError(loadError instanceof Error ? loadError.message : 'Could not load this machine.');
-        if (fallback) {
-          setEquipment({
-            ...fallback,
-            is_active: true,
-            created_at: '2026-12-01T10:00:00Z',
-            updated_at: '2026-12-10T05:00:00Z',
-          });
-          setUsingDemoData(true);
-        }
+        setEquipment(null);
         setLoading(false);
       });
-  }, [id]);
+  }, [id, user]);
 
   if (loading) {
     return (
@@ -129,12 +130,22 @@ export default function EquipmentDetailScreen() {
   }
 
   const pulse = getAvailabilityPulseStatus(equipment.availability_confirmed_at);
-  const fairRate = computeFairRateComparison(equipment, DEMO_EQUIPMENT_CATALOG);
-  const reliability = computeOwnerReliability(equipment.owner_id, DEMO_BOOKINGS);
+  const fairRate = computeFairRateComparison(equipment, peers);
+  const reliability = computeOwnerReliability(equipment.owner_id, ownerBookings, ownerReviews);
 
   const handleToggleSave = async () => {
+    if (!user) {
+      router.push('/login');
+      return;
+    }
     const res = await toggleMobileSavedEquipmentId(equipment.id, saved);
-    setSaved(res.saved);
+    if (res.requiresAuth) {
+      router.push('/login');
+      return;
+    }
+    if (!res.error) {
+      setSaved(res.saved);
+    }
   };
 
   return (
@@ -166,11 +177,6 @@ export default function EquipmentDetailScreen() {
           </Pressable>
         </View>
 
-        {usingDemoData && (
-          <View style={styles.demoBanner}>
-            <Text style={styles.demoBannerText}>{t(lang, 'demoDataBanner')}</Text>
-          </View>
-        )}
         {error && <Text style={styles.errorText}>{error}</Text>}
 
         <View style={styles.card}>
@@ -271,18 +277,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.sage200,
     borderRadius: radii.lg,
-  },
-  demoBanner: {
-    backgroundColor: colors.statusWarningBg,
-    borderColor: colors.gold500,
-    borderWidth: 1,
-    borderRadius: radii.md,
-    padding: spacing.md,
-  },
-  demoBannerText: {
-    color: colors.statusWarning,
-    fontSize: typography.bodyMinPx,
-    fontWeight: '700',
   },
   errorText: { color: colors.statusWarning, fontSize: typography.bodyMinPx },
   heroBox: {

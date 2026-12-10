@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import {
   Pressable,
@@ -10,25 +10,39 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
-  DEMO_BOOKINGS,
-  FARM_WORK_OPERATIONS,
+  FARMWORK_OPERATIONS,
   LANGUAGE_LABELS,
   formatPaiseToInr,
   t,
+  type BookingWithEquipment,
+  type FarmWorkOperation,
   type PreferredLanguage,
+  type TranslationKey,
 } from '@khetrio/shared';
 import { colors, radii, spacing, touchTargets, typography } from '@khetrio/ui-tokens';
 import { useAuth } from '../../src/context/AuthContext';
+import { getSupabaseClient } from '../../src/lib/supabase';
 
 const LANGUAGES: readonly PreferredLanguage[] = ['gu', 'hi', 'en'];
 
-const WORK_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
+const WORK_ICONS: Record<FarmWorkOperation, keyof typeof Ionicons.glyphMap> = {
   ploughing: 'construct-outline',
   rotavation: 'sync-circle-outline',
   sowing: 'leaf-outline',
   spraying: 'water-outline',
   harvesting: 'sunny-outline',
   haulage: 'car-outline',
+  leveling: 'layers-outline',
+};
+
+const WORK_LABEL_KEYS: Record<FarmWorkOperation, TranslationKey> = {
+  ploughing: 'opPloughing',
+  rotavation: 'opRotavation',
+  sowing: 'opSowing',
+  spraying: 'opSpraying',
+  harvesting: 'opHarvesting',
+  haulage: 'opHaulage',
+  leveling: 'opLeveling',
 };
 
 export default function HomeTabScreen() {
@@ -36,10 +50,34 @@ export default function HomeTabScreen() {
   const { lang, setLang, user, profile, toggleRole } = useAuth();
   const [roleBusy, setRoleBusy] = useState(false);
   const [roleError, setRoleError] = useState<string | null>(null);
+  const [activePass, setActivePass] = useState<BookingWithEquipment | null>(null);
 
-  const activePass = DEMO_BOOKINGS.find(
-    (b) => b.status === 'accepted' || b.status === 'in_progress'
-  );
+  useEffect(() => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !user) {
+      setActivePass(null);
+      return;
+    }
+
+    let mounted = true;
+    void supabase
+      .from('bookings')
+      .select('*, equipment(id, title, category, village, brand_model)')
+      .eq('farmer_id', user.id)
+      .in('status', ['accepted', 'in_progress'])
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (mounted) {
+          setActivePass((data as BookingWithEquipment | null) ?? null);
+        }
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [user]);
 
   const handleToggleRole = async () => {
     setRoleBusy(true);
@@ -68,7 +106,7 @@ export default function HomeTabScreen() {
                   {profile.role === 'owner' ? t(lang, 'roleOwner') : t(lang, 'roleFarmer')}
                 </Text>
               </Pressable>
-            ) : (
+            ) : !user ? (
               <Pressable
                 onPress={() => router.push('/login')}
                 accessibilityRole="button"
@@ -77,7 +115,7 @@ export default function HomeTabScreen() {
                 <Ionicons name="log-in-outline" size={16} color={colors.ink900} />
                 <Text style={styles.rolePillText}>{t(lang, 'signIn')}</Text>
               </Pressable>
-            )}
+            ) : null}
           </View>
 
           <Text style={styles.heroTitle}>{t(lang, 'homeHeading')}</Text>
@@ -116,7 +154,7 @@ export default function HomeTabScreen() {
 
         {roleError && <Text style={styles.errorText}>{roleError}</Text>}
 
-        {/* Active Rental Pass Quick Card */}
+        {/* Active Rental Pass Quick Card (Real Booking Only) */}
         {activePass && (
           <Pressable
             onPress={() => router.push('/(tabs)/bookings')}
@@ -130,7 +168,7 @@ export default function HomeTabScreen() {
               </View>
               <Text style={styles.passCode}>{activePass.booking_code}</Text>
             </View>
-            <Text style={styles.passMachine}>{activePass.equipment?.title}</Text>
+            <Text style={styles.passMachine}>{activePass.equipment?.title ?? activePass.work_type}</Text>
             <Text style={styles.passMeta}>
               {activePass.plot_village} · {formatPaiseToInr(activePass.all_in_price_paise)}
             </Text>
@@ -146,10 +184,9 @@ export default function HomeTabScreen() {
         </View>
 
         <View style={styles.workGrid}>
-          {FARM_WORK_OPERATIONS.map((op) => {
-            const iconName = WORK_ICONS[op.id] ?? 'tractor-outline';
-            const label =
-              lang === 'gu' ? op.labelGu : lang === 'hi' ? op.labelHi : op.labelEn;
+          {FARMWORK_OPERATIONS.map((op) => {
+            const iconName = WORK_ICONS[op.id];
+            const label = t(lang, WORK_LABEL_KEYS[op.id]);
             return (
               <Pressable
                 key={op.id}
@@ -176,7 +213,7 @@ export default function HomeTabScreen() {
             style={styles.primaryCta}
           >
             <Ionicons name="search" size={20} color={colors.ivory50} />
-            <Text style={styles.primaryCtaText}>{t(lang, 'browseEquipment')}</Text>
+            <Text style={styles.primaryCtaText}>{t(lang, 'exploreTitle')}</Text>
           </Pressable>
         </View>
       </ScrollView>

@@ -6,8 +6,11 @@ import { colors, spacing } from '@khetrio/ui-tokens';
 import { useAuth } from '../../src/context/AuthContext';
 
 export default function TabsLayout() {
-  const { lang } = useAuth();
+  const { lang, user, profile } = useAuth();
   const insets = useSafeAreaInsets();
+
+  const isSignedIn = Boolean(user);
+  const isOwnerOrAdmin = profile?.role === 'owner' || profile?.role === 'admin';
 
   return (
     <Tabs
@@ -50,6 +53,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="bookings"
         options={{
+          href: isSignedIn ? '/(tabs)/bookings' : null,
           title: t(lang, 'tabBookings'),
           tabBarIcon: ({ color, focused }) => (
             <Ionicons name={focused ? 'calendar' : 'calendar-outline'} size={22} color={color} />
@@ -59,6 +63,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="saved"
         options={{
+          href: isSignedIn ? '/(tabs)/saved' : null,
           title: t(lang, 'tabSaved'),
           tabBarIcon: ({ color, focused }) => (
             <Ionicons name={focused ? 'bookmark' : 'bookmark-outline'} size={22} color={color} />
@@ -68,10 +73,26 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="profile"
         options={{
-          title: t(lang, 'tabProfile'),
+          title: !isSignedIn
+            ? t(lang, 'signIn')
+            : isOwnerOrAdmin
+              ? t(lang, 'navOwnerHub')
+              : t(lang, 'tabProfile'),
           tabBarIcon: ({ color, focused }) => (
             <Ionicons
-              name={focused ? 'person-circle' : 'person-circle-outline'}
+              name={
+                !isSignedIn
+                  ? focused
+                    ? 'log-in'
+                    : 'log-in-outline'
+                  : isOwnerOrAdmin
+                    ? focused
+                      ? 'briefcase'
+                      : 'briefcase-outline'
+                    : focused
+                      ? 'person-circle'
+                      : 'person-circle-outline'
+              }
               size={24}
               color={color}
             />

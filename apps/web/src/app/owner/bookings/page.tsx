@@ -9,11 +9,11 @@ import {
   MessageCircle,
   Phone,
   Play,
+  ShieldAlert,
   Smartphone,
   XCircle,
 } from 'lucide-react';
 import {
-  DEMO_BOOKINGS,
   formatPaiseToInr,
   getBookingStatusTranslationKey,
   isContactUnlocked,
@@ -23,6 +23,7 @@ import {
   type PreferredLanguage,
   type PrivateContact,
   type SettlementStatus,
+  type UserRole,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
 import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
@@ -49,10 +50,11 @@ function sanitizeWhatsappNumber(phone: string): string {
 export default function OwnerBookingsPage() {
   const configured = isSupabaseConfigured();
   const [lang, setLang] = useState<PreferredLanguage>('gu');
+  const [userId, setUserId] = useState<string | null>(null);
+  const [role, setRole] = useState<UserRole | null>(null);
   const [bookings, setBookings] = useState<BookingWithEquipment[]>([]);
   const [farmerContacts, setFarmerContacts] = useState<Record<string, PrivateContact>>({});
   const [loading, setLoading] = useState(true);
-  const [usingDemoData, setUsingDemoData] = useState(!configured);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -60,8 +62,10 @@ export default function OwnerBookingsPage() {
   const loadInbox = useCallback(async () => {
     const supabase = createClient();
     if (!supabase) {
-      setBookings([...DEMO_BOOKINGS]);
-      setUsingDemoData(true);
+      setUserId(null);
+      setRole(null);
+      setBookings([]);
+      setFarmerContacts({});
       setLoading(false);
       return;
     }
@@ -71,8 +75,28 @@ export default function OwnerBookingsPage() {
     } = await supabase.auth.getUser();
 
     if (!user) {
-      setBookings([...DEMO_BOOKINGS]);
-      setUsingDemoData(true);
+      setUserId(null);
+      setRole(null);
+      setBookings([]);
+      setFarmerContacts({});
+      setLoading(false);
+      return;
+    }
+
+    setUserId(user.id);
+
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('role')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    const userRole = (profile?.role as UserRole | undefined) ?? null;
+    setRole(userRole);
+
+    if (userRole !== 'owner' && userRole !== 'admin') {
+      setBookings([]);
+      setFarmerContacts({});
       setLoading(false);
       return;
     }
@@ -91,7 +115,6 @@ export default function OwnerBookingsPage() {
 
     const list = (data as BookingWithEquipment[]) ?? [];
     setBookings(list);
-    setUsingDemoData(false);
 
     const unlockedFarmerIds = Array.from(
       new Set(list.filter((b) => isContactUnlocked(b.status)).map((b) => b.farmer_id))
@@ -129,7 +152,7 @@ export default function OwnerBookingsPage() {
 
   const handleAccept = async (bookingId: string) => {
     const supabase = createClient();
-    if (!supabase) return;
+    if (!supabase || !userId) return;
     setBusyId(bookingId);
     setError(null);
     setNotice(null);
@@ -153,7 +176,7 @@ export default function OwnerBookingsPage() {
 
   const handleTransition = async (bookingId: string, nextStatus: BookingStatus) => {
     const supabase = createClient();
-    if (!supabase) return;
+    if (!supabase || !userId) return;
     setBusyId(bookingId);
     setError(null);
     setNotice(null);
@@ -177,22 +200,8 @@ export default function OwnerBookingsPage() {
     setError(null);
     setNotice(null);
 
-    if (usingDemoData) {
-      setBookings((prev) =>
-        prev.map((b) => (b.id === bookingId ? { ...b, settlement_status: nextSettlement } : b))
-      );
-      setNotice(
-        `${t(lang, 'settlementLabel')}: ${
-          nextSettlement === 'cash_settled'
-            ? t(lang, 'settlementCash')
-            : t(lang, 'settlementUpi')
-        } (DEMO DATA Preview)`
-      );
-      return;
-    }
-
     const supabase = createClient();
-    if (!supabase) return;
+    if (!supabase || !userId) return;
     setBusyId(bookingId);
     const { error: updateError } = await supabase
       .from('bookings')
@@ -217,6 +226,8 @@ export default function OwnerBookingsPage() {
     if (status === 'upi_settled') return t(lang, 'settlementUpi');
     return t(lang, 'settlementUnpaid');
   };
+
+  const isOwnerOrAdmin = role === 'owner' || role === 'admin';
 
   return (
     <div
@@ -249,19 +260,6 @@ export default function OwnerBookingsPage() {
           </div>
         </header>
 
-        {usingDemoData && (
-          <div
-            className="rounded-xl border p-4 text-base font-medium"
-            style={{
-              backgroundColor: colors.statusWarningBg,
-              borderColor: colors.gold500,
-              color: colors.statusWarning,
-            }}
-          >
-            {t(lang, 'demoDataBanner')}
-          </div>
-        )}
-
         {error && (
           <p
             role="alert"
@@ -282,22 +280,81 @@ export default function OwnerBookingsPage() {
           </p>
         )}
 
-        {loading ? (
+        {!configured ? (
+          <section
+            className="rounded-xl border p-6 space-y-2"
+            style={{
+              backgroundColor: colors.statusWarningBg,
+              borderColor: colors.gold500,
+              color: colors.statusWarning,
+            }}
+          >
+            <h2 className="text-lg font-semibold">{t(lang, 'supabaseNotConfiguredTitle')}</h2>
+            <p className="text-base">{t(lang, 'supabaseNotConfiguredBody')}</p>
+          </section>
+        ) : loading ? (
           <div
             className="h-48 animate-pulse rounded-xl border"
             style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
           />
+        ) : !userId ? (
+          <section
+            className="rounded-xl border p-8 text-center space-y-4"
+            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+          >
+            <Lock className="w-8 h-8 mx-auto" style={{ color: colors.forest700 }} aria-hidden="true" />
+            <p className="text-lg font-medium">{t(lang, 'authRequiredNotice')}</p>
+            <Link
+              href="/login?next=/owner/bookings"
+              className="min-h-[48px] inline-flex items-center justify-center rounded-lg px-5 py-2.5 text-base font-bold"
+              style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+            >
+              {t(lang, 'signIn')}
+            </Link>
+          </section>
+        ) : !isOwnerOrAdmin ? (
+          <section
+            className="rounded-xl border p-8 text-center space-y-4"
+            style={{ backgroundColor: colors.ivory100, borderColor: colors.gold500 }}
+          >
+            <ShieldAlert className="w-8 h-8 mx-auto" style={{ color: colors.statusWarning }} aria-hidden="true" />
+            <h2 className="text-xl font-bold">Owner Account Required</h2>
+            <p className="text-base" style={{ color: colors.sage600 }}>
+              Switch your profile role to Equipment Owner to view and manage incoming booking requests.
+            </p>
+            <Link
+              href="/onboarding"
+              className="min-h-[48px] inline-flex items-center justify-center rounded-lg px-5 py-2.5 text-base font-bold"
+              style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+            >
+              Open Profile &amp; Switch Role
+            </Link>
+          </section>
+        ) : bookings.length === 0 ? (
+          <section
+            className="rounded-xl border p-8 text-center space-y-4"
+            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+          >
+            <p className="text-lg font-medium">No booking requests yet.</p>
+            <p className="text-base" style={{ color: colors.sage600 }}>
+              Add or confirm your machines in Owner Hub so nearby farmers can request bookings.
+            </p>
+            <Link
+              href="/owner/equipment"
+              className="min-h-[48px] inline-flex items-center justify-center rounded-lg px-5 py-2.5 text-base font-bold"
+              style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+            >
+              {t(lang, 'ownerEquipmentTitle')}
+            </Link>
+          </section>
         ) : (
           <section className="space-y-4">
             {bookings.map((booking) => {
               const contactUnlocked = isContactUnlocked(booking.status);
               const farmerContact = contactUnlocked ? farmerContacts[booking.farmer_id] : undefined;
-              const displayPhone =
-                farmerContact?.phone_e164 ?? (usingDemoData ? '+91 98000 00101' : null);
+              const displayPhone = farmerContact?.phone_e164 ?? null;
               const displayWhatsapp =
-                farmerContact?.whatsapp_e164 ??
-                farmerContact?.phone_e164 ??
-                (usingDemoData ? '+919800000101' : null);
+                farmerContact?.whatsapp_e164 ?? farmerContact?.phone_e164 ?? null;
               const canMarkSettlement =
                 booking.status === 'accepted' ||
                 booking.status === 'in_progress' ||
@@ -382,10 +439,7 @@ export default function OwnerBookingsPage() {
                             style={{ backgroundColor: colors.forest900, color: colors.ivory50 }}
                           >
                             <Phone className="w-4 h-4" aria-hidden="true" />
-                            <span>
-                              {displayPhone}
-                              {usingDemoData ? ' (DEMO)' : ''}
-                            </span>
+                            <span>{displayPhone}</span>
                           </a>
                           {displayWhatsapp && (
                             <a
@@ -419,62 +473,60 @@ export default function OwnerBookingsPage() {
                   )}
 
                   {/* Workflow Transitions */}
-                  {!usingDemoData && (
-                    <div className="flex flex-wrap gap-3 pt-1">
-                      {booking.status === 'pending' && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={busyId === booking.id}
-                            onClick={() => void handleAccept(booking.id)}
-                            className="min-h-[44px] inline-flex items-center gap-2 rounded-lg px-4 py-2 text-base font-semibold"
-                            style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
-                          >
-                            <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                            <span>{t(lang, 'acceptBookingBtn')}</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === booking.id}
-                            onClick={() => void handleTransition(booking.id, 'rejected')}
-                            className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-base font-medium"
-                            style={{
-                              backgroundColor: colors.ivory50,
-                              borderColor: colors.statusDanger,
-                              color: colors.statusDanger,
-                            }}
-                          >
-                            <XCircle className="w-4 h-4" aria-hidden="true" />
-                            <span>{t(lang, 'rejectBookingBtn')}</span>
-                          </button>
-                        </>
-                      )}
-                      {booking.status === 'accepted' && (
+                  <div className="flex flex-wrap gap-3 pt-1">
+                    {booking.status === 'pending' && (
+                      <>
                         <button
                           type="button"
                           disabled={busyId === booking.id}
-                          onClick={() => void handleTransition(booking.id, 'in_progress')}
+                          onClick={() => void handleAccept(booking.id)}
                           className="min-h-[44px] inline-flex items-center gap-2 rounded-lg px-4 py-2 text-base font-semibold"
                           style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
                         >
-                          <Play className="w-4 h-4" aria-hidden="true" />
-                          <span>{t(lang, 'startWorkBtn')}</span>
+                          <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                          <span>{t(lang, 'acceptBookingBtn')}</span>
                         </button>
-                      )}
-                      {booking.status === 'in_progress' && (
                         <button
                           type="button"
                           disabled={busyId === booking.id}
-                          onClick={() => void handleTransition(booking.id, 'completed')}
-                          className="min-h-[44px] inline-flex items-center gap-2 rounded-lg px-4 py-2 text-base font-semibold"
-                          style={{ backgroundColor: colors.forest900, color: colors.ivory50 }}
+                          onClick={() => void handleTransition(booking.id, 'rejected')}
+                          className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-base font-medium"
+                          style={{
+                            backgroundColor: colors.ivory50,
+                            borderColor: colors.statusDanger,
+                            color: colors.statusDanger,
+                          }}
                         >
-                          <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                          <span>{t(lang, 'markCompletedBtn')}</span>
+                          <XCircle className="w-4 h-4" aria-hidden="true" />
+                          <span>{t(lang, 'rejectBookingBtn')}</span>
                         </button>
-                      )}
-                    </div>
-                  )}
+                      </>
+                    )}
+                    {booking.status === 'accepted' && (
+                      <button
+                        type="button"
+                        disabled={busyId === booking.id}
+                        onClick={() => void handleTransition(booking.id, 'in_progress')}
+                        className="min-h-[44px] inline-flex items-center gap-2 rounded-lg px-4 py-2 text-base font-semibold"
+                        style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                      >
+                        <Play className="w-4 h-4" aria-hidden="true" />
+                        <span>{t(lang, 'startWorkBtn')}</span>
+                      </button>
+                    )}
+                    {booking.status === 'in_progress' && (
+                      <button
+                        type="button"
+                        disabled={busyId === booking.id}
+                        onClick={() => void handleTransition(booking.id, 'completed')}
+                        className="min-h-[44px] inline-flex items-center gap-2 rounded-lg px-4 py-2 text-base font-semibold"
+                        style={{ backgroundColor: colors.forest900, color: colors.ivory50 }}
+                      >
+                        <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                        <span>{t(lang, 'markCompletedBtn')}</span>
+                      </button>
+                    )}
+                  </div>
 
                   {/* Offline Cash / UPI Settlement Toggle */}
                   {canMarkSettlement && booking.settlement_status === 'unpaid' && (

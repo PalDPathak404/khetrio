@@ -11,20 +11,19 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  DEMO_EQUIPMENT_CATALOG,
-  FARM_WORK_OPERATIONS,
+  FARMWORK_OPERATIONS,
   GUJARAT_LOCATION_PRESETS,
   buildIndiaTimeRange,
   computeFairRateComparison,
-  filterDemoCatalog,
   formatPaiseToInr,
   getAvailabilityPulseStatus,
   getIndiaDateInputValue,
-  parseVoiceSearchTranscript,
+  parseVoiceDiscoveryQuery,
   t,
   type EquipmentCategory,
   type EquipmentListingItem,
-  type FarmWorkOperationId,
+  type FarmWorkOperation,
+  type TranslationKey,
 } from '@khetrio/shared';
 import { colors, radii, spacing, touchTargets, typography } from '@khetrio/ui-tokens';
 import { useAuth } from '../../src/context/AuthContext';
@@ -34,21 +33,31 @@ import {
 } from '../../src/lib/saved-equipment';
 import { getSupabaseClient } from '../../src/lib/supabase';
 
+const WORK_LABEL_KEYS: Record<FarmWorkOperation, TranslationKey> = {
+  ploughing: 'opPloughing',
+  rotavation: 'opRotavation',
+  sowing: 'opSowing',
+  spraying: 'opSpraying',
+  harvesting: 'opHarvesting',
+  haulage: 'opHaulage',
+  leveling: 'opLeveling',
+};
+
 export default function ExploreTabScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ work?: string; voice?: string }>();
-  const { lang, configured } = useAuth();
+  const { lang, configured, user } = useAuth();
 
   const [presetId, setPresetId] = useState('ribda');
   const [radiusKm, setRadiusKm] = useState(25);
   const [category, setCategory] = useState<EquipmentCategory | null>(null);
-  const [workId, setWorkId] = useState<FarmWorkOperationId | null>(null);
+  const [workId, setWorkId] = useState<FarmWorkOperation | null>(null);
   const [voiceText, setVoiceText] = useState('');
   const [listening, setListening] = useState(false);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
-  const [results, setResults] = useState<EquipmentListingItem[]>([...DEMO_EQUIPMENT_CATALOG]);
+  const [results, setResults] = useState<EquipmentListingItem[]>([]);
   const [savedIds, setSavedIds] = useState<string[]>([]);
-  const [usingDemoData, setUsingDemoData] = useState(!configured);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const selectedDate = getIndiaDateInputValue(1);
@@ -57,7 +66,7 @@ export default function ExploreTabScreen() {
 
   useEffect(() => {
     if (params.work) {
-      const matched = FARM_WORK_OPERATIONS.find((op) => op.id === params.work);
+      const matched = FARMWORK_OPERATIONS.find((op) => op.id === params.work);
       if (matched) {
         setWorkId(matched.id);
         setCategory(matched.categories[0] ?? null);
@@ -66,27 +75,23 @@ export default function ExploreTabScreen() {
   }, [params.work]);
 
   useEffect(() => {
+    if (!user) {
+      setSavedIds([]);
+      return;
+    }
     void fetchMobileSavedEquipmentIds().then(({ ids }) => setSavedIds(ids));
-  }, []);
+  }, [user]);
 
   const runSearch = useCallback(async () => {
     setLoading(true);
+    setSearchError(null);
     const preset =
       GUJARAT_LOCATION_PRESETS.find((p) => p.id === presetId) ?? GUJARAT_LOCATION_PRESETS[0]!;
     const supabase = getSupabaseClient();
-    const timeRange = buildIndiaTimeRange(selectedDate, selectedStart, selectedEnd);
+    const requestedRange = buildIndiaTimeRange(selectedDate, selectedStart, selectedEnd);
 
     if (!supabase) {
-      setResults(
-        filterDemoCatalog(DEMO_EQUIPMENT_CATALOG, {
-          lat: preset.lat,
-          lng: preset.lng,
-          radiusKm,
-          category,
-          verifiedOnly: false,
-        })
-      );
-      setUsingDemoData(true);
+      setResults([]);
       setLoading(false);
       return;
     }
@@ -96,24 +101,14 @@ export default function ExploreTabScreen() {
       p_lng: preset.lng,
       p_radius_km: radiusKm,
       p_category: category,
-      p_verified_only: false,
-      p_time_range: timeRange,
+      p_requested_range: requestedRange,
     });
 
-    if (error || !data) {
-      setResults(
-        filterDemoCatalog(DEMO_EQUIPMENT_CATALOG, {
-          lat: preset.lat,
-          lng: preset.lng,
-          radiusKm,
-          category,
-          verifiedOnly: false,
-        })
-      );
-      setUsingDemoData(true);
+    if (error) {
+      setSearchError(error.message);
+      setResults([]);
     } else {
-      setResults(data as EquipmentListingItem[]);
-      setUsingDemoData(false);
+      setResults((data as EquipmentListingItem[] | null) ?? []);
     }
     setLoading(false);
   }, [presetId, radiusKm, category, selectedDate]);
@@ -124,9 +119,10 @@ export default function ExploreTabScreen() {
 
   const applyVoiceTranscript = (raw: string) => {
     setVoiceText(raw);
-    const parsed = parseVoiceSearchTranscript(raw);
-    if (parsed.matched) {
-      if (parsed.presetId) setPresetId(parsed.presetId);
+    const parsed = parseVoiceDiscoveryQuery(raw);
+    if (parsed.matchedTokens.length > 0) {
+      if (parsed.locationPresetId) setPresetId(parsed.locationPresetId);
+      if (parsed.operation) setWorkId(parsed.operation);
       if (parsed.category) setCategory(parsed.category);
       setVoiceNote(t(lang, 'voiceDetectedLabel'));
     } else {
@@ -161,9 +157,19 @@ export default function ExploreTabScreen() {
   };
 
   const handleToggleSave = async (equipmentId: string) => {
+    if (!user) {
+      router.push('/login');
+      return;
+    }
     const isSaved = savedIds.includes(equipmentId);
-    const res = await toggleMobileSavedEquipmentId(equipmentId, isSaved);
-    setSavedIds(res.ids);
+    const res = await toggleMobileSavedEquipmentId(equipmentId, isSaved, savedIds);
+    if (res.requiresAuth) {
+      router.push('/login');
+      return;
+    }
+    if (!res.error) {
+      setSavedIds(res.ids);
+    }
   };
 
   return (
@@ -245,13 +251,12 @@ export default function ExploreTabScreen() {
                 workId === null && styles.filterChipTextActive,
               ]}
             >
-              {t(lang, 'allCategories')}
+              {t(lang, 'allOperations')}
             </Text>
           </Pressable>
-          {FARM_WORK_OPERATIONS.map((op) => {
+          {FARMWORK_OPERATIONS.map((op) => {
             const active = workId === op.id;
-            const label =
-              lang === 'gu' ? op.labelGu : lang === 'hi' ? op.labelHi : op.labelEn;
+            const label = t(lang, WORK_LABEL_KEYS[op.id]);
             return (
               <Pressable
                 key={op.id}
@@ -269,11 +274,14 @@ export default function ExploreTabScreen() {
           })}
         </ScrollView>
 
-        {usingDemoData && (
-          <View style={styles.demoBanner}>
-            <Text style={styles.demoBannerText}>{t(lang, 'demoDataBanner')}</Text>
+        {!configured && (
+          <View style={styles.warningBox}>
+            <Text style={styles.warningTitle}>{t(lang, 'supabaseNotConfiguredTitle')}</Text>
+            <Text style={styles.warningBody}>{t(lang, 'supabaseNotConfiguredBody')}</Text>
           </View>
         )}
+
+        {searchError && <Text style={styles.errorText}>{searchError}</Text>}
 
         {/* Results */}
         {loading ? (
@@ -426,14 +434,23 @@ const styles = StyleSheet.create({
   filterChipActive: { backgroundColor: colors.forest700, borderColor: colors.forest700 },
   filterChipText: { color: colors.ink900, fontSize: 15, fontWeight: '600' },
   filterChipTextActive: { color: colors.ivory50 },
-  demoBanner: {
+  warningBox: {
     backgroundColor: colors.statusWarningBg,
     borderColor: colors.gold500,
     borderWidth: 1,
     borderRadius: radii.md,
     padding: spacing.md,
+    gap: 4,
   },
-  demoBannerText: { color: colors.statusWarning, fontSize: 14, fontWeight: '700' },
+  warningTitle: { color: colors.statusWarning, fontSize: 15, fontWeight: '700' },
+  warningBody: { color: colors.statusWarning, fontSize: 14 },
+  errorText: {
+    backgroundColor: colors.statusDangerBg,
+    color: colors.statusDanger,
+    padding: spacing.md,
+    borderRadius: radii.md,
+    fontSize: 15,
+  },
   loadingBox: { padding: spacing.lg, alignItems: 'center' },
   bodyText: { color: colors.ink900, fontSize: typography.bodyMinPx },
   card: {

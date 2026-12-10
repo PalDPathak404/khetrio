@@ -11,6 +11,7 @@ import {
   PlayCircle,
   PlusCircle,
   RefreshCw,
+  ShieldAlert,
   Tractor,
 } from 'lucide-react';
 import {
@@ -26,6 +27,7 @@ import {
   type EquipmentCategory,
   type EquipmentCondition,
   type PreferredLanguage,
+  type UserRole,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
 import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
@@ -49,6 +51,7 @@ export default function OwnerEquipmentPage() {
   const [lang, setLang] = useState<PreferredLanguage>('gu');
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
+  const [role, setRole] = useState<UserRole | null>(null);
   const [items, setItems] = useState<Equipment[]>([]);
   const [ownerBookings, setOwnerBookings] = useState<
     Array<{
@@ -152,7 +155,16 @@ export default function OwnerEquipmentPage() {
       } = await supabase.auth.getUser();
       if (user) {
         setUserId(user.id);
-        await loadOwnerEquipment(user.id);
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('role')
+          .eq('id', user.id)
+          .maybeSingle();
+        const userRole = (profile?.role as UserRole | undefined) ?? null;
+        setRole(userRole);
+        if (userRole === 'owner' || userRole === 'admin') {
+          await loadOwnerEquipment(user.id);
+        }
       }
       setLoading(false);
     })();
@@ -390,11 +402,29 @@ export default function OwnerEquipmentPage() {
           >
             <p className="text-base">{t(lang, 'authRequiredNotice')}</p>
             <Link
-              href="/login"
+              href="/login?next=/owner/equipment"
               className="min-h-[48px] inline-flex items-center rounded-lg px-5 py-3 text-base font-semibold"
               style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
             >
               {t(lang, 'signIn')}
+            </Link>
+          </section>
+        ) : role !== 'owner' && role !== 'admin' ? (
+          <section
+            className="rounded-xl border p-8 text-center space-y-4"
+            style={{ backgroundColor: colors.ivory100, borderColor: colors.gold500 }}
+          >
+            <ShieldAlert className="w-8 h-8 mx-auto" style={{ color: colors.statusWarning }} aria-hidden="true" />
+            <h2 className="text-xl font-bold">Owner Account Required</h2>
+            <p className="text-base" style={{ color: colors.sage600 }}>
+              Switch your profile role to Equipment Owner to list machinery, manage availability, and track earnings.
+            </p>
+            <Link
+              href="/onboarding"
+              className="min-h-[48px] inline-flex items-center justify-center rounded-lg px-5 py-2.5 text-base font-bold"
+              style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+            >
+              Open Profile &amp; Switch Role
             </Link>
           </section>
         ) : (

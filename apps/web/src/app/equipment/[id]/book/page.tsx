@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
-  DEMO_EQUIPMENT_CATALOG,
   buildIndiaTimeRange,
   bookingRequestInputSchema,
   calculateAllInPricePaise,
@@ -18,7 +17,7 @@ import {
   type PricingUnit,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
-import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import { removeOfflineDraft, saveOfflineDraft } from '@/lib/offline-drafts';
 import { createClient } from '@/lib/supabase/client';
@@ -40,7 +39,6 @@ export default function BookEquipmentPage() {
 
   const [lang, setLang] = useState<PreferredLanguage>('gu');
   const [equipment, setEquipment] = useState<Equipment | null>(null);
-  const [usingDemoData, setUsingDemoData] = useState(!configured);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [farmerId, setFarmerId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -50,8 +48,8 @@ export default function BookEquipmentPage() {
   const [startTime, setStartTime] = useState('08:00');
   const [endTime, setEndTime] = useState('11:00');
   const [deliveryRequired, setDeliveryRequired] = useState(true);
-  const [workType, setWorkType] = useState('Cotton stubble rotavation');
-  const [plotVillage, setPlotVillage] = useState('Ribda');
+  const [workType, setWorkType] = useState('');
+  const [plotVillage, setPlotVillage] = useState('');
   const [farmerNotes, setFarmerNotes] = useState('');
   const [idempotencyKey] = useState(() => generateIdempotencyKey());
   const [busy, setBusy] = useState(false);
@@ -61,63 +59,53 @@ export default function BookEquipmentPage() {
 
   useEffect(() => {
     setLang(readCookieLang());
-    const params = new URLSearchParams(window.location.search);
-    const requestedDate = params.get('date');
-    const requestedStart = params.get('start');
-    const requestedEnd = params.get('end');
+    const onLang = (ev: Event) => {
+      const detail = (ev as CustomEvent<PreferredLanguage>).detail;
+      if (detail) setLang(detail);
+    };
+    window.addEventListener(LANGUAGE_CHANGE_EVENT, onLang);
+
+    const search = new URLSearchParams(window.location.search);
+    const requestedDate = search.get('date');
+    const requestedStart = search.get('start');
+    const requestedEnd = search.get('end');
     if (requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) setDateStr(requestedDate);
     if (requestedStart && /^\d{2}:\d{2}$/.test(requestedStart)) setStartTime(requestedStart);
     if (requestedEnd && /^\d{2}:\d{2}$/.test(requestedEnd)) setEndTime(requestedEnd);
+
     const supabase = createClient();
-    const fallback = DEMO_EQUIPMENT_CATALOG.find((item) => item.id === equipmentId);
-
-    void supabase?.auth.getSession().then(({ data }) => setFarmerId(data.session?.user.id ?? null));
-
     if (!supabase) {
-      if (fallback) {
-        setEquipment({
-          ...fallback,
-          is_active: true,
-          created_at: '2026-12-01T10:00:00Z',
-          updated_at: '2026-12-10T05:00:00Z',
-        });
-        setUsingDemoData(true);
-      }
       setLoading(false);
-      return;
+      return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLang);
     }
 
     (async () => {
-      const { data, error: fetchError } = await supabase
-        .from('equipment')
-        .select('*')
-        .eq('id', equipmentId)
-        .maybeSingle();
+      const [{ data: authData }, { data: eqData, error: fetchError }] = await Promise.all([
+        supabase.auth.getUser(),
+        supabase.from('equipment').select('*').eq('id', equipmentId).maybeSingle(),
+      ]);
 
-      if (data) {
-        setEquipment(data as Equipment);
-        setUsingDemoData(false);
-      } else if (fallback) {
-        setEquipment({
-          ...fallback,
-          is_active: true,
-          created_at: '2026-12-01T10:00:00Z',
-          updated_at: '2026-12-10T05:00:00Z',
-        });
-        setUsingDemoData(true);
+      setFarmerId(authData.user?.id ?? null);
+      if (eqData) {
+        const typed = eqData as Equipment;
+        setEquipment(typed);
+        setPlotVillage(typed.village);
       }
       if (fetchError) setLoadError(fetchError.message);
       setLoading(false);
     })();
+
+    return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLang);
   }, [equipmentId]);
 
   useEffect(() => {
     if (!equipment) return;
-    const currentRate = pricingUnit === 'hourly'
-      ? equipment.hourly_rate_paise
-      : pricingUnit === 'daily'
-        ? equipment.daily_rate_paise
-        : equipment.per_acre_rate_paise;
+    const currentRate =
+      pricingUnit === 'hourly'
+        ? equipment.hourly_rate_paise
+        : pricingUnit === 'daily'
+          ? equipment.daily_rate_paise
+          : equipment.per_acre_rate_paise;
     if (!currentRate) {
       const firstAvailable: PricingUnit = equipment.hourly_rate_paise
         ? 'hourly'
@@ -179,7 +167,11 @@ export default function BookEquipmentPage() {
     setNotice(null);
     const draft = buildDraftPayload();
     if (!draft) {
-      setError(!requestedTimeRange ? t(lang, 'invalidSearchWindow') : 'Select a valid pricing unit and quantity first.');
+      setError(
+        !requestedTimeRange
+          ? t(lang, 'invalidSearchWindow')
+          : 'Select a valid pricing unit and quantity first.'
+      );
       return;
     }
     try {
@@ -192,6 +184,11 @@ export default function BookEquipmentPage() {
   };
 
   const submitDraftToServer = async (draft: OfflineBookingDraft) => {
+    if (!farmerId) {
+      router.push(`/login?next=${encodeURIComponent(`/equipment/${equipmentId}/book`)}`);
+      return;
+    }
+
     const parsed = bookingRequestInputSchema.safeParse({
       equipment_id: draft.equipment_id,
       idempotency_key: draft.idempotency_key,
@@ -243,11 +240,14 @@ export default function BookEquipmentPage() {
     setBusy(false);
 
     if (rpcError) {
-      setError(rpcError.message.includes('EQUIPMENT_BLOCKED_FOR_WINDOW') || rpcError.message.includes('SLOT_ALREADY_BOOKED')
-        ? t(lang, 'unavailableWindowError')
-        : rpcError.message.includes('BOOKING_START_MUST_BE_FUTURE')
-          ? t(lang, 'invalidSearchWindow')
-          : rpcError.message);
+      setError(
+        rpcError.message.includes('EQUIPMENT_BLOCKED_FOR_WINDOW') ||
+          rpcError.message.includes('SLOT_ALREADY_BOOKED')
+          ? t(lang, 'unavailableWindowError')
+          : rpcError.message.includes('BOOKING_START_MUST_BE_FUTURE')
+            ? t(lang, 'invalidSearchWindow')
+            : rpcError.message
+      );
       return;
     }
 
@@ -260,7 +260,11 @@ export default function BookEquipmentPage() {
     e.preventDefault();
     const draft = buildDraftPayload();
     if (!draft) {
-      setError(!requestedTimeRange ? t(lang, 'invalidSearchWindow') : 'Select a valid pricing unit and quantity first.');
+      setError(
+        !requestedTimeRange
+          ? t(lang, 'invalidSearchWindow')
+          : 'Select a valid pricing unit and quantity first.'
+      );
       return;
     }
     await submitDraftToServer(draft);
@@ -297,12 +301,9 @@ export default function BookEquipmentPage() {
               {t(lang, 'viewDetails')}
             </Link>
           </div>
-          <div className="mt-4">
-            <LanguageSwitcher currentLang={lang} onChange={setLang} />
-          </div>
         </header>
 
-        {usingDemoData && (
+        {!configured && (
           <div
             className="rounded-xl border p-4 text-base font-medium"
             style={{
@@ -311,12 +312,48 @@ export default function BookEquipmentPage() {
               color: colors.statusWarning,
             }}
           >
-            {t(lang, 'demoDataBanner')}
+            {t(lang, 'supabaseNotConfiguredBody')}
           </div>
         )}
 
-        {loadError && <p role="alert" className="rounded-xl border p-4 text-base" style={{ backgroundColor: colors.statusWarningBg, borderColor: colors.gold500, color: colors.statusWarning }}>{loadError}</p>}
-        {notice && <p role="status" className="rounded-xl p-4 text-base font-medium" style={{ backgroundColor: colors.statusSuccessBg, color: colors.statusSuccess }}>{notice}</p>}
+        {!loading && configured && !farmerId && (
+          <section
+            className="rounded-xl border p-6 space-y-4"
+            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+          >
+            <p className="text-base font-medium">{t(lang, 'authRequiredNotice')}</p>
+            <Link
+              href={`/login?next=${encodeURIComponent(`/equipment/${equipmentId}/book`)}`}
+              className="min-h-[48px] inline-flex items-center rounded-lg px-5 py-3 text-base font-semibold"
+              style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+            >
+              {t(lang, 'signIn')}
+            </Link>
+          </section>
+        )}
+
+        {loadError && (
+          <p
+            role="alert"
+            className="rounded-xl border p-4 text-base"
+            style={{
+              backgroundColor: colors.statusWarningBg,
+              borderColor: colors.gold500,
+              color: colors.statusWarning,
+            }}
+          >
+            {loadError}
+          </p>
+        )}
+        {notice && (
+          <p
+            role="status"
+            className="rounded-xl p-4 text-base font-medium"
+            style={{ backgroundColor: colors.statusSuccessBg, color: colors.statusSuccess }}
+          >
+            {notice}
+          </p>
+        )}
 
         {savedDraft && (
           <div
@@ -328,12 +365,12 @@ export default function BookEquipmentPage() {
               color: colors.statusWarning,
             }}
           >
-            <p className="text-base font-semibold">{t(lang, 'offlineDraftBanner')}</p>
+            <p className="text-base font-semibold">DRAFT_OFFLINE (Not yet synced)</p>
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => submitDraftToServer(savedDraft)}
+                onClick={() => void submitDraftToServer(savedDraft)}
                 className="min-h-[44px] rounded-lg px-4 py-2 text-base font-semibold"
                 style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
               >
@@ -360,7 +397,19 @@ export default function BookEquipmentPage() {
             style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
           />
         ) : !equipment ? (
-          <p className="text-base">{t(lang, 'equipmentNotFound')}</p>
+          <section
+            className="rounded-xl border p-6 space-y-3"
+            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+          >
+            <p className="text-base">{t(lang, 'equipmentNotFound')}</p>
+            <Link
+              href="/explore"
+              className="min-h-[44px] inline-flex items-center rounded-lg px-4 py-2 text-base font-semibold"
+              style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+            >
+              {t(lang, 'exploreTitle')}
+            </Link>
+          </section>
         ) : (
           <form
             onSubmit={handleSubmit}
@@ -376,11 +425,15 @@ export default function BookEquipmentPage() {
                 {error}
               </p>
             )}
-            {!requestedTimeRange && <p role="alert" className="text-base font-medium" style={{ color: colors.statusDanger }}>{t(lang, 'invalidSearchWindow')}</p>}
+            {!requestedTimeRange && (
+              <p role="alert" className="text-base font-medium" style={{ color: colors.statusDanger }}>
+                {t(lang, 'invalidSearchWindow')}
+              </p>
+            )}
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
-                  <label htmlFor="bk-date" className="block text-sm font-semibold">
+                <label htmlFor="bk-date" className="block text-sm font-semibold">
                   {t(lang, 'searchWindowLabel')}
                 </label>
                 <input
@@ -390,12 +443,12 @@ export default function BookEquipmentPage() {
                   min={getIndiaDateInputValue()}
                   value={dateStr}
                   onChange={(e) => setDateStr(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
                   style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                 />
               </div>
               <div>
-                  <label htmlFor="bk-start" className="block text-sm font-semibold">
+                <label htmlFor="bk-start" className="block text-sm font-semibold">
                   {t(lang, 'searchStartTime')}
                 </label>
                 <input
@@ -404,12 +457,12 @@ export default function BookEquipmentPage() {
                   required
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
                   style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                 />
               </div>
               <div>
-                  <label htmlFor="bk-end" className="block text-sm font-semibold">
+                <label htmlFor="bk-end" className="block text-sm font-semibold">
                   {t(lang, 'searchEndTime')}
                 </label>
                 <input
@@ -418,7 +471,7 @@ export default function BookEquipmentPage() {
                   required
                   value={endTime}
                   onChange={(e) => setEndTime(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
                   style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                 />
               </div>
@@ -465,7 +518,7 @@ export default function BookEquipmentPage() {
                   required
                   value={quantity}
                   onChange={(e) => setQuantity(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
                   style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                 />
               </div>
@@ -481,6 +534,7 @@ export default function BookEquipmentPage() {
                   required
                   value={workType}
                   onChange={(e) => setWorkType(e.target.value)}
+                  placeholder="e.g. Cotton stubble rotavation"
                   className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
                   style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                 />
@@ -494,6 +548,7 @@ export default function BookEquipmentPage() {
                   required
                   value={plotVillage}
                   onChange={(e) => setPlotVillage(e.target.value)}
+                  placeholder="Village name"
                   className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
                   style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                 />
@@ -555,7 +610,7 @@ export default function BookEquipmentPage() {
               <div className="booking-submit-actions">
                 <button
                   type="submit"
-                  disabled={busy || !requestedTimeRange}
+                  disabled={busy || !requestedTimeRange || !farmerId}
                   className="min-h-[48px] flex-1 rounded-lg px-5 py-3 text-base font-semibold disabled:opacity-60"
                   style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
                 >
@@ -581,4 +636,3 @@ export default function BookEquipmentPage() {
     </main>
   );
 }
-

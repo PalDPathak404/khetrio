@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import Link from 'next/link';
 import { cookies } from 'next/headers';
 import {
@@ -15,13 +17,32 @@ import { colors } from '@khetrio/ui-tokens';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 
 const DEFAULT_RELEASES_URL = 'https://github.com/PalDPathak404/khetrio/releases/latest';
+const LOCAL_REPO_APK_PATH = '/downloads/khetrio.apk';
+
+function hasRepoHostedApk(): boolean {
+  const candidates = [
+    join(process.cwd(), 'public', 'downloads', 'khetrio.apk'),
+    join(process.cwd(), 'apps', 'web', 'public', 'downloads', 'khetrio.apk'),
+  ];
+  return candidates.some((candidate) => existsSync(candidate));
+}
 
 export default async function DownloadAndroidPage() {
   const cookieStore = await cookies();
   const lang: PreferredLanguage = normalizeLanguage(cookieStore.get(LANGUAGE_COOKIE_NAME)?.value);
+
   const configuredApkUrl = process.env.NEXT_PUBLIC_ANDROID_APK_URL?.trim();
-  const isDirectApk = Boolean(configuredApkUrl && /^https?:\/\//i.test(configuredApkUrl));
-  const downloadHref = isDirectApk ? configuredApkUrl! : DEFAULT_RELEASES_URL;
+  const hasValidEnvApk = Boolean(
+    configuredApkUrl && (/^https?:\/\//i.test(configuredApkUrl) || configuredApkUrl.startsWith('/'))
+  );
+  const repoApkPresent = hasRepoHostedApk();
+
+  const isDirectApk = hasValidEnvApk || repoApkPresent;
+  const downloadHref = hasValidEnvApk
+    ? configuredApkUrl!
+    : repoApkPresent
+      ? LOCAL_REPO_APK_PATH
+      : DEFAULT_RELEASES_URL;
 
   return (
     <main className="mx-auto max-w-[1040px] px-4 py-8 sm:px-6 space-y-8">
@@ -43,22 +64,28 @@ export default async function DownloadAndroidPage() {
           </p>
 
           <div className="flex flex-wrap gap-3 pt-2">
-            <a
-              href={downloadHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[48px] inline-flex items-center gap-2 rounded-lg px-5 py-3 text-base font-bold"
-              style={{ backgroundColor: colors.gold500, color: colors.ink900 }}
-            >
-              {isDirectApk ? (
+            {isDirectApk ? (
+              <a
+                href={downloadHref}
+                download="Khetrio.apk"
+                className="min-h-[48px] inline-flex items-center gap-2 rounded-lg px-5 py-3 text-base font-bold"
+                style={{ backgroundColor: colors.gold500, color: colors.ink900 }}
+              >
                 <Download className="w-5 h-5" aria-hidden="true" />
-              ) : (
+                <span>{t(lang, 'downloadApkCta')}</span>
+              </a>
+            ) : (
+              <a
+                href={downloadHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[48px] inline-flex items-center gap-2 rounded-lg px-5 py-3 text-base font-bold"
+                style={{ backgroundColor: colors.gold500, color: colors.ink900 }}
+              >
                 <ExternalLink className="w-5 h-5" aria-hidden="true" />
-              )}
-              <span>
-                {isDirectApk ? t(lang, 'downloadApkCta') : t(lang, 'downloadReleasesFallback')}
-              </span>
-            </a>
+                <span>{t(lang, 'downloadReleasesFallback')}</span>
+              </a>
+            )}
 
             <Link
               href="/explore"
@@ -71,7 +98,8 @@ export default async function DownloadAndroidPage() {
 
           {!isDirectApk && (
             <p className="text-sm" style={{ color: colors.sage200 }}>
-              Direct APK URL (`NEXT_PUBLIC_ANDROID_APK_URL`) is not set yet — linking to GitHub Releases.
+              Place your built APK at <code className="font-mono">apps/web/public/downloads/khetrio.apk</code> or set{' '}
+              <code className="font-mono">NEXT_PUBLIC_ANDROID_APK_URL</code> to enable instant 1-tap direct APK downloads.
             </p>
           )}
         </div>
@@ -83,14 +111,17 @@ export default async function DownloadAndroidPage() {
           <p className="text-sm font-bold" style={{ color: colors.forest900 }}>
             Expo Android Companion
           </p>
-          <div className="mx-auto w-36 h-36 rounded-lg border grid place-items-center" style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}>
+          <div
+            className="mx-auto w-36 h-36 rounded-lg border grid place-items-center"
+            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+          >
             <svg width="112" height="112" viewBox="0 0 11 11" shapeRendering="crispEdges" role="img" aria-label="Khetrio Android Release Reference">
               <rect width="11" height="11" fill={colors.ivory50} />
               {[
-                [0,0],[1,0],[2,0],[0,1],[2,1],[0,2],[1,2],[2,2],
-                [8,0],[9,0],[10,0],[8,1],[10,1],[8,2],[9,2],[10,2],
-                [0,8],[1,8],[2,8],[0,9],[2,9],[0,10],[1,10],[2,10],
-                [4,1],[6,1],[5,3],[4,5],[6,5],[5,7],[8,5],[9,6],[7,8],[10,9],[5,10],
+                [0, 0], [1, 0], [2, 0], [0, 1], [2, 1], [0, 2], [1, 2], [2, 2],
+                [8, 0], [9, 0], [10, 0], [8, 1], [10, 1], [8, 2], [9, 2], [10, 2],
+                [0, 8], [1, 8], [2, 8], [0, 9], [2, 9], [0, 10], [1, 10], [2, 10],
+                [4, 1], [6, 1], [5, 3], [4, 5], [6, 5], [5, 7], [8, 5], [9, 6], [7, 8], [10, 9], [5, 10],
               ].map(([x, y]) => (
                 <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill={colors.forest900} />
               ))}
@@ -158,13 +189,14 @@ export default async function DownloadAndroidPage() {
           <p className="text-base" style={{ color: colors.sage600 }}>
             {t(lang, 'expoGoBody')}
           </p>
-          <div className="rounded-lg border p-3.5 font-mono text-sm overflow-x-auto" style={{ backgroundColor: colors.ivory50, borderColor: colors.sage200 }}>
+          <div className="rounded-lg border p-3.5 font-mono text-sm overflow-x-auto space-y-1" style={{ backgroundColor: colors.ivory50, borderColor: colors.sage200 }}>
             <p>cd apps/mobile</p>
             <p>npx eas build --platform android --profile preview</p>
+            <p># Save APK to apps/web/public/downloads/khetrio.apk</p>
           </div>
           <p className="text-sm flex items-center gap-1.5" style={{ color: colors.statusSuccess }}>
             <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Full parity with Web: 5-tab navigation, Google OAuth, FairRate &amp; Rescue Booking.</span>
+            <span>Full parity with Web: role-based tabs, Google OAuth, FairRate &amp; Rescue Booking.</span>
           </p>
         </article>
       </section>

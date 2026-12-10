@@ -10,7 +10,6 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
-  DEMO_EQUIPMENT_CATALOG,
   formatPaiseToInr,
   t,
   type EquipmentListingItem,
@@ -21,30 +20,53 @@ import {
   fetchMobileSavedEquipmentIds,
   toggleMobileSavedEquipmentId,
 } from '../../src/lib/saved-equipment';
+import { getSupabaseClient } from '../../src/lib/supabase';
 
 export default function SavedTabScreen() {
   const router = useRouter();
-  const { lang } = useAuth();
+  const { lang, user, configured } = useAuth();
+  const [savedItems, setSavedItems] = useState<EquipmentListingItem[]>([]);
   const [savedIds, setSavedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
   const loadSaved = useCallback(async () => {
-    const { ids } = await fetchMobileSavedEquipmentIds();
+    setLoading(true);
+    const { ids, authenticated } = await fetchMobileSavedEquipmentIds();
     setSavedIds(ids);
+
+    if (!authenticated || ids.length === 0) {
+      setSavedItems([]);
+      setLoading(false);
+      return;
+    }
+
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      setSavedItems([]);
+      setLoading(false);
+      return;
+    }
+
+    const { data } = await supabase.from('equipment').select('*').in('id', ids);
+    const mapped: EquipmentListingItem[] = ((data ?? []) as EquipmentListingItem[]).map((eq) => ({
+      ...eq,
+      distance_km: eq.distance_km ?? 0,
+      is_available_for_window: null,
+    }));
+    setSavedItems(mapped);
     setLoading(false);
   }, []);
 
   useEffect(() => {
     void loadSaved();
-  }, [loadSaved]);
-
-  const savedItems: EquipmentListingItem[] = DEMO_EQUIPMENT_CATALOG.filter((item) =>
-    savedIds.includes(item.id)
-  );
+  }, [loadSaved, user]);
 
   const handleRemove = async (id: string) => {
-    const res = await toggleMobileSavedEquipmentId(id, true);
-    setSavedIds(res.ids);
+    const res = await toggleMobileSavedEquipmentId(id, true, savedIds);
+    if (!res.error) {
+      setSavedIds(res.ids);
+      setSavedItems((prev) => prev.filter((item) => item.id !== id));
+    }
   };
 
   return (
@@ -53,7 +75,23 @@ export default function SavedTabScreen() {
         <Text style={styles.screenTitle}>{t(lang, 'savedTitle')}</Text>
         <Text style={styles.subtitle}>{t(lang, 'savedSubtitle')}</Text>
 
-        {loading ? (
+        {!configured ? (
+          <View style={styles.warningCard}>
+            <Text style={styles.warningTitle}>{t(lang, 'supabaseNotConfiguredTitle')}</Text>
+            <Text style={styles.warningBody}>{t(lang, 'supabaseNotConfiguredBody')}</Text>
+          </View>
+        ) : !user ? (
+          <View style={styles.emptyCard}>
+            <Ionicons name="lock-closed-outline" size={36} color={colors.forest700} />
+            <Text style={styles.emptyText}>{t(lang, 'authRequiredNotice')}</Text>
+            <Pressable
+              onPress={() => router.push('/login')}
+              style={styles.primaryButton}
+            >
+              <Text style={styles.primaryButtonText}>{t(lang, 'signIn')}</Text>
+            </Pressable>
+          </View>
+        ) : loading ? (
           <Text style={styles.bodyText}>{t(lang, 'searchLoading')}</Text>
         ) : savedItems.length === 0 ? (
           <View style={styles.emptyCard}>
@@ -113,6 +151,16 @@ const styles = StyleSheet.create({
   screenTitle: { color: colors.forest900, fontSize: 24, fontWeight: '800' },
   subtitle: { color: colors.sage600, fontSize: typography.bodyMinPx },
   bodyText: { color: colors.ink900, fontSize: typography.bodyMinPx },
+  warningCard: {
+    backgroundColor: colors.statusWarningBg,
+    borderColor: colors.gold500,
+    borderWidth: 1,
+    borderRadius: radii.lg,
+    padding: spacing.lg,
+    gap: spacing.xs,
+  },
+  warningTitle: { color: colors.statusWarning, fontSize: 16, fontWeight: '700' },
+  warningBody: { color: colors.statusWarning, fontSize: 15 },
   emptyCard: {
     backgroundColor: colors.ivory100,
     borderColor: colors.sage200,

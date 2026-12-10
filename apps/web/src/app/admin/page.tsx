@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { t, type PreferredLanguage } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
-import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import { createClient } from '@/lib/supabase/client';
 
@@ -61,7 +61,16 @@ export default function AdminPage() {
     setLoading(false);
   }, []);
 
-  useEffect(() => { setLang(readLanguage()); void load(); }, [load]);
+  useEffect(() => {
+    setLang(readLanguage());
+    const onLang = (ev: Event) => {
+      const detail = (ev as CustomEvent<PreferredLanguage>).detail;
+      if (detail) setLang(detail);
+    };
+    window.addEventListener(LANGUAGE_CHANGE_EVENT, onLang);
+    void load();
+    return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLang);
+  }, [load]);
 
   const verifyOwner = async (ownerId: string) => {
     const supabase = createClient(); if (!supabase) return;
@@ -124,7 +133,7 @@ export default function AdminPage() {
   return <main className="min-h-screen px-4 py-8 sm:px-6" style={{ backgroundColor: colors.ivory50, color: colors.ink900 }}>
     <div className="mx-auto max-w-6xl space-y-6">
       <header className="rounded-xl border p-6" style={{ backgroundColor: colors.forest900, borderColor: colors.forest700, color: colors.ivory50 }}>
-        <div className="flex flex-wrap items-center justify-between gap-4"><div><h1 className="text-2xl font-semibold">{t(lang, 'adminConsoleTitle')}</h1><p className="mt-1 text-base" style={{ color: colors.sage200 }}>Khetrio · Gujarat</p></div><div className="flex items-center gap-3"><LanguageSwitcher currentLang={lang} onChange={setLang} /><Link href="/" className="min-h-[44px] inline-flex items-center rounded-lg border px-4 py-2" style={{ borderColor: colors.sage600 }}>{t(lang, 'backHome')}</Link></div></div>
+        <div className="flex flex-wrap items-center justify-between gap-4"><div><h1 className="text-2xl font-semibold">{t(lang, 'adminConsoleTitle')}</h1><p className="mt-1 text-base" style={{ color: colors.sage200 }}>Khetrio · Gujarat</p></div><Link href="/" className="min-h-[44px] inline-flex items-center rounded-lg border px-4 py-2" style={{ borderColor: colors.sage600 }}>{t(lang, 'backHome')}</Link></div>
       </header>
       {error && <p role="alert" className="rounded-xl p-4" style={{ backgroundColor: colors.statusDangerBg, color: colors.statusDanger }}>{error}</p>}
       {notice && <p role="status" className="rounded-xl p-4" style={{ backgroundColor: colors.statusSuccessBg, color: colors.statusSuccess }}>{notice}</p>}

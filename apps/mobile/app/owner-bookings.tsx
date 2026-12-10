@@ -7,9 +7,8 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import {
-  DEMO_BOOKINGS,
   formatPaiseToInr,
   getBookingStatusTranslationKey,
   isContactUnlocked,
@@ -23,17 +22,22 @@ import { useAuth } from '../src/context/AuthContext';
 import { getSupabaseClient } from '../src/lib/supabase';
 
 export default function OwnerBookingsScreen() {
-  const { user, lang } = useAuth();
+  const router = useRouter();
+  const { user, profile, configured, lang } = useAuth();
   const [bookings, setBookings] = useState<BookingWithEquipment[]>([]);
   const [contacts, setContacts] = useState<Record<string, PrivateContact>>({});
-  const [usingDemoData, setUsingDemoData] = useState(true);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const isOwnerOrAdmin = profile?.role === 'owner' || profile?.role === 'admin';
+
   const loadInbox = useCallback(async () => {
+    setLoading(true);
     const supabase = getSupabaseClient();
-    if (!supabase || !user) {
-      setBookings([...DEMO_BOOKINGS]);
-      setUsingDemoData(true);
+    if (!supabase || !user || !isOwnerOrAdmin) {
+      setBookings([]);
+      setContacts({});
+      setLoading(false);
       return;
     }
 
@@ -45,12 +49,12 @@ export default function OwnerBookingsScreen() {
 
     if (fetchError) {
       setError(fetchError.message);
+      setLoading(false);
       return;
     }
 
     const list = (data as BookingWithEquipment[]) ?? [];
     setBookings(list);
-    setUsingDemoData(false);
 
     const unlockedFarmers = Array.from(
       new Set(list.filter((b) => isContactUnlocked(b.status)).map((b) => b.farmer_id))
@@ -69,15 +73,16 @@ export default function OwnerBookingsScreen() {
     } else {
       setContacts({});
     }
-  }, [user]);
+    setLoading(false);
+  }, [user, isOwnerOrAdmin]);
 
   useEffect(() => {
-    loadInbox();
+    void loadInbox();
   }, [loadInbox]);
 
   const handleAccept = async (bookingId: string) => {
     const supabase = getSupabaseClient();
-    if (!supabase) return;
+    if (!supabase || !user) return;
     setError(null);
     const { error: rpcError } = await supabase.rpc('accept_booking', {
       p_booking_id: bookingId,
@@ -95,7 +100,7 @@ export default function OwnerBookingsScreen() {
 
   const handleTransition = async (bookingId: string, nextStatus: BookingStatus) => {
     const supabase = getSupabaseClient();
-    if (!supabase) return;
+    if (!supabase || !user) return;
     setError(null);
     const { error: rpcError } = await supabase.rpc('transition_booking_status', {
       p_booking_id: bookingId,
@@ -113,84 +118,108 @@ export default function OwnerBookingsScreen() {
     <SafeAreaView style={styles.safeArea}>
       <Stack.Screen options={{ title: t(lang, 'ownerBookingsTitle') }} />
       <ScrollView contentContainerStyle={styles.container}>
-        {usingDemoData && (
-          <View style={styles.demoBanner}>
-            <Text style={styles.demoBannerText}>{t(lang, 'demoDataBanner')}</Text>
-          </View>
-        )}
-
         {error && <Text style={styles.errorText}>{error}</Text>}
 
-        {bookings.map((booking) => {
-          const contact = isContactUnlocked(booking.status)
-            ? contacts[booking.farmer_id]
-            : undefined;
+        {!configured ? (
+          <View style={styles.warningBox}>
+            <Text style={styles.warningTitle}>{t(lang, 'supabaseNotConfiguredTitle')}</Text>
+            <Text style={styles.warningBody}>{t(lang, 'supabaseNotConfiguredBody')}</Text>
+          </View>
+        ) : !user ? (
+          <View style={styles.card}>
+            <Text style={styles.bodyText}>{t(lang, 'authRequiredNotice')}</Text>
+            <Pressable onPress={() => router.replace('/login')} style={styles.primaryButton}>
+              <Text style={styles.primaryButtonText}>{t(lang, 'signIn')}</Text>
+            </Pressable>
+          </View>
+        ) : !isOwnerOrAdmin ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Owner Account Required</Text>
+            <Text style={styles.bodyText}>
+              Switch your role to Equipment Owner in Profile to manage booking requests.
+            </Text>
+            <Pressable onPress={() => router.push('/onboarding')} style={styles.primaryButton}>
+              <Text style={styles.primaryButtonText}>Open Profile</Text>
+            </Pressable>
+          </View>
+        ) : loading ? (
+          <Text style={styles.bodyText}>{t(lang, 'searchLoading')}</Text>
+        ) : bookings.length === 0 ? (
+          <View style={styles.card}>
+            <Text style={styles.bodyText}>No incoming booking requests yet.</Text>
+          </View>
+        ) : (
+          bookings.map((booking) => {
+            const contact = isContactUnlocked(booking.status)
+              ? contacts[booking.farmer_id]
+              : undefined;
 
-          return (
-            <View key={booking.id} style={styles.card}>
-              <Text style={styles.metaText}>
-                {booking.booking_code} · {t(lang, getBookingStatusTranslationKey(booking.status))}
-              </Text>
-              <Text style={styles.cardTitle}>
-                {booking.equipment?.title ?? booking.work_type}
-              </Text>
-              <Text style={styles.bodyText}>
-                {booking.work_type} · {booking.plot_village} ·{' '}
-                {formatPaiseToInr(booking.all_in_price_paise)}
-              </Text>
+            return (
+              <View key={booking.id} style={styles.card}>
+                <Text style={styles.metaText}>
+                  {booking.booking_code} · {t(lang, getBookingStatusTranslationKey(booking.status))}
+                </Text>
+                <Text style={styles.cardTitle}>
+                  {booking.equipment?.title ?? booking.work_type}
+                </Text>
+                <Text style={styles.bodyText}>
+                  {booking.work_type} · {booking.plot_village} ·{' '}
+                  {formatPaiseToInr(booking.all_in_price_paise)}
+                </Text>
 
-              {isContactUnlocked(booking.status) ? (
-                <View style={styles.unlockedBox}>
-                  <Text style={styles.unlockedTitle}>{t(lang, 'contactUnlockedTitle')}</Text>
-                  <Text style={styles.unlockedTitle}>
-                    {contact?.phone_e164 ?? (usingDemoData ? '+919800000101 · Demo Farmer' : t(lang, 'contactUnavailable'))}
-                  </Text>
-                </View>
-              ) : (
-                <Text style={styles.metaText}>{t(lang, 'contactLockedNotice')}</Text>
-              )}
+                {isContactUnlocked(booking.status) ? (
+                  <View style={styles.unlockedBox}>
+                    <Text style={styles.unlockedTitle}>{t(lang, 'contactUnlockedTitle')}</Text>
+                    <Text style={styles.unlockedTitle}>
+                      {contact?.phone_e164 ?? t(lang, 'contactUnavailable')}
+                    </Text>
+                  </View>
+                ) : (
+                  <Text style={styles.metaText}>{t(lang, 'contactLockedNotice')}</Text>
+                )}
 
-              {!usingDemoData && booking.status === 'pending' && (
-                <>
+                {booking.status === 'pending' && (
+                  <>
+                    <Pressable
+                      onPress={() => void handleAccept(booking.id)}
+                      accessibilityRole="button"
+                      style={styles.primaryButton}
+                    >
+                      <Text style={styles.primaryButtonText}>{t(lang, 'acceptBookingBtn')}</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => void handleTransition(booking.id, 'rejected')}
+                      accessibilityRole="button"
+                      style={styles.secondaryButton}
+                    >
+                      <Text style={styles.secondaryButtonText}>{t(lang, 'rejectBookingBtn')}</Text>
+                    </Pressable>
+                  </>
+                )}
+
+                {booking.status === 'accepted' && (
                   <Pressable
-                    onPress={() => handleAccept(booking.id)}
+                    onPress={() => void handleTransition(booking.id, 'in_progress')}
                     accessibilityRole="button"
                     style={styles.primaryButton}
                   >
-                    <Text style={styles.primaryButtonText}>{t(lang, 'acceptBookingBtn')}</Text>
+                    <Text style={styles.primaryButtonText}>{t(lang, 'startWorkBtn')}</Text>
                   </Pressable>
+                )}
+
+                {booking.status === 'in_progress' && (
                   <Pressable
-                    onPress={() => handleTransition(booking.id, 'rejected')}
+                    onPress={() => void handleTransition(booking.id, 'completed')}
                     accessibilityRole="button"
-                    style={styles.secondaryButton}
+                    style={styles.primaryButton}
                   >
-                    <Text style={styles.secondaryButtonText}>{t(lang, 'rejectBookingBtn')}</Text>
+                    <Text style={styles.primaryButtonText}>{t(lang, 'markCompletedBtn')}</Text>
                   </Pressable>
-                </>
-              )}
-
-              {!usingDemoData && booking.status === 'accepted' && (
-                <Pressable
-                  onPress={() => handleTransition(booking.id, 'in_progress')}
-                  accessibilityRole="button"
-                  style={styles.primaryButton}
-                >
-                  <Text style={styles.primaryButtonText}>{t(lang, 'startWorkBtn')}</Text>
-                </Pressable>
-              )}
-
-              {!usingDemoData && booking.status === 'in_progress' && (
-                <Pressable
-                  onPress={() => handleTransition(booking.id, 'completed')}
-                  accessibilityRole="button"
-                  style={styles.primaryButton}
-                >
-                  <Text style={styles.primaryButtonText}>{t(lang, 'markCompletedBtn')}</Text>
-                </Pressable>
-              )}
-            </View>
-          );
-        })}
+                )}
+              </View>
+            );
+          })
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -199,14 +228,16 @@ export default function OwnerBookingsScreen() {
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.ivory50 },
   container: { padding: spacing.lg, gap: spacing.md },
-  demoBanner: {
+  warningBox: {
     backgroundColor: colors.statusWarningBg,
     borderColor: colors.gold500,
     borderWidth: 1,
     borderRadius: radii.md,
     padding: spacing.md,
+    gap: spacing.xs,
   },
-  demoBannerText: { color: colors.statusWarning, fontSize: typography.captionMinPx, fontWeight: '600' },
+  warningTitle: { color: colors.statusWarning, fontSize: typography.bodyMinPx, fontWeight: '700' },
+  warningBody: { color: colors.statusWarning, fontSize: typography.captionMinPx },
   card: {
     backgroundColor: colors.ivory100,
     borderColor: colors.sage200,
@@ -256,4 +287,3 @@ const styles = StyleSheet.create({
     fontSize: typography.bodyMinPx,
   },
 });
-

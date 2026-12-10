@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   Bookmark,
   BookmarkCheck,
@@ -13,12 +14,9 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import {
-  DEMO_BOOKINGS,
-  DEMO_EQUIPMENT_CATALOG,
   FARMWORK_OPERATIONS,
   GUJARAT_LOCATION_PRESETS,
   buildIndiaTimeRange,
-  calculateHaversineKm,
   computeFairRateComparison,
   computeOwnerReliability,
   formatPaiseToInr,
@@ -26,6 +24,7 @@ import {
   getIndiaDateInputValue,
   getLowestRatePaise,
   t,
+  type BookingStatus,
   type EquipmentCategory,
   type EquipmentListingItem,
   type FarmWorkOperation,
@@ -114,8 +113,10 @@ function getOperationLabel(lang: PreferredLanguage, op: FarmWorkOperation): stri
 }
 
 export default function ExplorePage() {
+  const router = useRouter();
   const configured = isSupabaseConfigured();
   const [lang, setLang] = useState<PreferredLanguage>('gu');
+  const [userId, setUserId] = useState<string | null>(null);
   const [presetId, setPresetId] = useState<string>('ribda');
   const [radiusKm, setRadiusKm] = useState<number>(25);
   const [dateStr, setDateStr] = useState(() => getIndiaDateInputValue(1));
@@ -126,9 +127,10 @@ export default function ExplorePage() {
   const [sortMode, setSortMode] = useState<SortMode>('nearest');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [items, setItems] = useState<EquipmentListingItem[]>([]);
+  const [liveReviews, setLiveReviews] = useState<Array<{ reviewee_id: string; rating: number }>>([]);
+  const [liveBookings, setLiveBookings] = useState<Array<{ owner_id: string; status: BookingStatus }>>([]);
   const [savedIds, setSavedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
-  const [usingDemoData, setUsingDemoData] = useState(!configured);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -138,7 +140,17 @@ export default function ExplorePage() {
       if (detail) setLang(detail);
     };
     window.addEventListener(LANGUAGE_CHANGE_EVENT, onLang);
-    void fetchSavedEquipmentIds().then(({ ids }) => setSavedIds(ids));
+
+    const supabase = createClient();
+    if (supabase) {
+      void supabase.auth.getUser().then(({ data }) => {
+        setUserId(data.user?.id ?? null);
+        if (data.user) {
+          void fetchSavedEquipmentIds().then(({ ids }) => setSavedIds(ids));
+        }
+      });
+    }
+
     return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLang);
   }, []);
 
@@ -175,33 +187,12 @@ export default function ExplorePage() {
       };
     }
 
-    const loadFallback = () => {
-      const computed = DEMO_EQUIPMENT_CATALOG.map((item) => ({
-        ...item,
-        is_available_for_window: true,
-        distance_km:
-          item.lat !== undefined && item.lng !== undefined
-            ? Number(
-                calculateHaversineKm(
-                  selectedPreset.lat,
-                  selectedPreset.lng,
-                  item.lat,
-                  item.lng
-                ).toFixed(1)
-              )
-            : item.distance_km,
-      })).filter((item) => item.distance_km <= radiusKm);
-
-      if (active) {
-        setItems(computed);
-        setUsingDemoData(true);
-        setLoading(false);
-      }
-    };
-
     const supabase = createClient();
     if (!supabase) {
-      loadFallback();
+      setItems([]);
+      setLiveReviews([]);
+      setLiveBookings([]);
+      setLoading(false);
       return () => {
         active = false;
       };
@@ -223,12 +214,29 @@ export default function ExplorePage() {
 
       if (rpcError) {
         setError(rpcError.message);
-        loadFallback();
+        setItems([]);
+        setLoading(false);
         return;
       }
 
-      setItems((data as EquipmentListingItem[]) ?? []);
-      setUsingDemoData(false);
+      const fetched = (data as EquipmentListingItem[]) ?? [];
+      setItems(fetched);
+
+      const ownerIds = Array.from(new Set(fetched.map((item) => item.owner_id)));
+      if (ownerIds.length > 0) {
+        const [{ data: revData }, { data: bkData }] = await Promise.all([
+          supabase.from('reviews').select('reviewee_id, rating').in('reviewee_id', ownerIds),
+          supabase.from('bookings').select('owner_id, status').in('owner_id', ownerIds),
+        ]);
+        if (active) {
+          setLiveReviews((revData as Array<{ reviewee_id: string; rating: number }> | null) ?? []);
+          setLiveBookings((bkData as Array<{ owner_id: string; status: BookingStatus }> | null) ?? []);
+        }
+      } else {
+        setLiveReviews([]);
+        setLiveBookings([]);
+      }
+
       setLoading(false);
     })();
 
@@ -241,11 +249,11 @@ export default function ExplorePage() {
     const map = new Map<string, ReturnType<typeof computeOwnerReliability>>();
     for (const item of items) {
       if (!map.has(item.owner_id)) {
-        map.set(item.owner_id, computeOwnerReliability(item.owner_id, DEMO_BOOKINGS));
+        map.set(item.owner_id, computeOwnerReliability(item.owner_id, liveBookings, liveReviews));
       }
     }
     return map;
-  }, [items]);
+  }, [items, liveBookings, liveReviews]);
 
   const filteredItems = useMemo(() => {
     const opDef =
@@ -274,6 +282,10 @@ export default function ExplorePage() {
   }, [items, operation, category, sortMode, ownerReliabilityMap]);
 
   const handleToggleSave = async (equipmentId: string) => {
+    if (!userId) {
+      router.push(`/login?next=${encodeURIComponent('/explore')}`);
+      return;
+    }
     const currentlySaved = savedIds.includes(equipmentId);
     const { saved } = await toggleSavedEquipmentId(equipmentId, currentlySaved);
     setSavedIds((prev) =>
@@ -323,7 +335,7 @@ export default function ExplorePage() {
         </div>
       </div>
 
-      {usingDemoData && (
+      {!configured && (
         <div
           role="status"
           className="rounded-xl border p-4 text-sm font-semibold"
@@ -333,7 +345,7 @@ export default function ExplorePage() {
             color: colors.statusWarning,
           }}
         >
-          {t(lang, 'demoDataBanner')}
+          {t(lang, 'supabaseNotConfiguredBody')}
         </div>
       )}
 
@@ -525,14 +537,16 @@ export default function ExplorePage() {
           style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
         >
           <p className="text-lg font-medium">{t(lang, 'noEquipmentFound')}</p>
-          <button
-            type="button"
-            onClick={() => setRadiusKm(50)}
-            className="min-h-[48px] rounded-lg px-5 py-2.5 text-base font-semibold"
-            style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
-          >
-            {t(lang, 'expandRadius')}
-          </button>
+          {radiusKm < 50 && (
+            <button
+              type="button"
+              onClick={() => setRadiusKm(50)}
+              className="min-h-[48px] rounded-lg px-5 py-2.5 text-base font-semibold"
+              style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+            >
+              {t(lang, 'expandRadius')}
+            </button>
+          )}
         </section>
       ) : viewMode === 'radar' ? (
         <VillageRadarMap
@@ -548,7 +562,7 @@ export default function ExplorePage() {
         <section className="grid gap-5 md:grid-cols-2">
           {filteredItems.map((item) => {
             const pulse = getAvailabilityPulseStatus(item.availability_confirmed_at);
-            const fairRate = computeFairRateComparison(item, items.length > 1 ? items : DEMO_EQUIPMENT_CATALOG);
+            const fairRate = computeFairRateComparison(item, items);
             const reliability = ownerReliabilityMap.get(item.owner_id);
             const isSaved = savedIds.includes(item.id);
             const fairRateLabel =
@@ -623,7 +637,7 @@ export default function ExplorePage() {
                     </span>
                   </div>
 
-                  {/* Trust, FairRate, Pulse & Reliability (clean inline text) */}
+                  {/* Trust, FairRate, Pulse & Reliability */}
                   <div className="space-y-1.5 text-sm">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                       <span

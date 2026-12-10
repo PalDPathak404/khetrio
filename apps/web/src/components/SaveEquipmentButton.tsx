@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { Bookmark, BookmarkCheck } from 'lucide-react';
 import { t, type PreferredLanguage } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
@@ -12,13 +13,15 @@ interface SaveEquipmentButtonProps {
 }
 
 export function SaveEquipmentButton({ equipmentId, lang }: SaveEquipmentButtonProps) {
+  const router = useRouter();
+  const pathname = usePathname();
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
-    void fetchSavedEquipmentIds().then(({ ids }) => {
-      if (active) setSaved(ids.includes(equipmentId));
+    void fetchSavedEquipmentIds().then(({ ids, authenticated }) => {
+      if (active) setSaved(authenticated && ids.includes(equipmentId));
     });
     return () => {
       active = false;
@@ -28,8 +31,14 @@ export function SaveEquipmentButton({ equipmentId, lang }: SaveEquipmentButtonPr
   const handleToggle = async () => {
     setBusy(true);
     const result = await toggleSavedEquipmentId(equipmentId, saved);
-    setSaved(result.saved);
     setBusy(false);
+    if (result.requiresAuth) {
+      router.push(`/login?next=${encodeURIComponent(pathname || '/explore')}`);
+      return;
+    }
+    if (!result.error) {
+      setSaved(result.saved);
+    }
   };
 
   return (

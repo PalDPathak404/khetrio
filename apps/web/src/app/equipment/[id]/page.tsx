@@ -17,8 +17,6 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import {
-  DEMO_BOOKINGS,
-  DEMO_EQUIPMENT_CATALOG,
   buildIndiaTimeRange,
   computeFairRateComparison,
   computeOwnerReliability,
@@ -65,7 +63,6 @@ export default async function EquipmentDetailPage({
   let peerCatalog: Equipment[] = [];
   let ownerBookings: Array<{ owner_id: string; status: BookingStatus; time_range: string; equipment_id: string }> = [];
   let ownerReviews: Array<{ reviewee_id: string; rating: number }> = [];
-  let isDemo = false;
 
   if (configured) {
     const supabase = await createClient();
@@ -116,23 +113,22 @@ export default async function EquipmentDetailPage({
     }
   }
 
-  if (!equipment) {
-    const demoItem = DEMO_EQUIPMENT_CATALOG.find((item) => item.id === id);
-    if (demoItem) {
-      isDemo = true;
-      equipment = {
-        ...demoItem,
-        is_active: true,
-        created_at: '2026-12-01T10:00:00Z',
-        updated_at: '2026-12-10T05:00:00Z',
-      };
-      ownerBookings = DEMO_BOOKINGS.map((b) => ({
-        owner_id: b.owner_id,
-        status: b.status,
-        time_range: b.time_range,
-        equipment_id: b.equipment_id,
-      }));
-    }
+  if (!configured) {
+    return (
+      <main className="mx-auto max-w-3xl px-4 py-10 space-y-4">
+        <div
+          className="rounded-xl border p-6"
+          style={{
+            backgroundColor: colors.statusWarningBg,
+            borderColor: colors.gold500,
+            color: colors.statusWarning,
+          }}
+        >
+          <h1 className="text-xl font-bold">{t(lang, 'supabaseNotConfiguredTitle')}</h1>
+          <p className="mt-2 text-base">{t(lang, 'supabaseNotConfiguredBody')}</p>
+        </div>
+      </main>
+    );
   }
 
   if (!equipment) {
@@ -140,13 +136,9 @@ export default async function EquipmentDetailPage({
   }
 
   const pulse = getAvailabilityPulseStatus(equipment.availability_confirmed_at);
-  const fairRate = computeFairRateComparison(
-    equipment,
-    peerCatalog.length > 0 ? peerCatalog : DEMO_EQUIPMENT_CATALOG
-  );
+  const fairRate = computeFairRateComparison(equipment, peerCatalog);
   const reliability = computeOwnerReliability(equipment.owner_id, ownerBookings, ownerReviews);
 
-  // Build 7-day availability strip combining accepted/in-progress bookings + maintenance blocks
   const sevenDayStrip = Array.from({ length: 7 }, (_, offset) => {
     const dayStart = new Date();
     dayStart.setHours(0, 0, 0, 0);
@@ -268,19 +260,6 @@ export default async function EquipmentDetailPage({
             </div>
           </div>
         </header>
-
-        {isDemo && (
-          <div
-            className="rounded-xl border p-4 text-base font-medium"
-            style={{
-              backgroundColor: colors.statusWarningBg,
-              borderColor: colors.gold500,
-              color: colors.statusWarning,
-            }}
-          >
-            {t(lang, 'demoDataBanner')}
-          </div>
-        )}
 
         <section
           className="rounded-xl border p-6 space-y-6"

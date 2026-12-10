@@ -9,7 +9,7 @@ import {
   type PreferredLanguage,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
-import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import { createClient } from '@/lib/supabase/client';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
@@ -44,10 +44,16 @@ export default function OnboardingPage() {
     const initialLang = readCookieLang();
     setLang(initialLang);
 
+    const onLang = (ev: Event) => {
+      const detail = (ev as CustomEvent<PreferredLanguage>).detail;
+      if (detail) setLang(detail);
+    };
+    window.addEventListener(LANGUAGE_CHANGE_EVENT, onLang);
+
     const supabase = createClient();
     if (!supabase) {
       setLoading(false);
-      return;
+      return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLang);
     }
 
     (async () => {
@@ -79,6 +85,16 @@ export default function OnboardingPage() {
         setTaluka(profile.taluka ?? '');
         setDistrict(profile.district ?? 'Rajkot');
         setLang(normalizeLanguage(profile.preferred_language));
+      } else {
+        const meta = user.user_metadata as Record<string, unknown> | undefined;
+        const metaName =
+          (typeof meta?.full_name === 'string' && meta.full_name) ||
+          (typeof meta?.name === 'string' && meta.name) ||
+          '';
+        if (metaName) setFullName(metaName);
+        if (meta?.role === 'owner' || meta?.role === 'farmer') {
+          setRole(meta.role);
+        }
       }
 
       if (contact) {
@@ -88,6 +104,8 @@ export default function OnboardingPage() {
 
       setLoading(false);
     })();
+
+    return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLang);
   }, []);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -178,9 +196,6 @@ export default function OnboardingPage() {
             >
               {t(lang, 'backHome')}
             </Link>
-          </div>
-          <div className="mt-4">
-            <LanguageSwitcher currentLang={lang} onChange={setLang} />
           </div>
         </header>
 
@@ -337,7 +352,7 @@ export default function OnboardingPage() {
                   required
                   value={phoneE164}
                   onChange={(e) => setPhoneE164(e.target.value)}
-                  placeholder="+919800000101"
+                  placeholder="+91XXXXXXXXXX"
                   className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
                   style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                 />
@@ -351,7 +366,7 @@ export default function OnboardingPage() {
                   type="tel"
                   value={whatsappE164}
                   onChange={(e) => setWhatsappE164(e.target.value)}
-                  placeholder="+919800000101"
+                  placeholder="+91XXXXXXXXXX"
                   className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
                   style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                 />

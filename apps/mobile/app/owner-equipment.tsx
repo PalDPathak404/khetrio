@@ -24,7 +24,8 @@ import { getSupabaseClient } from '../src/lib/supabase';
 
 export default function OwnerEquipmentScreen() {
   const router = useRouter();
-  const { configured, user, lang } = useAuth();
+  const { configured, user, profile, lang } = useAuth();
+  const isOwnerOrAdmin = profile?.role === 'owner' || profile?.role === 'admin';
   const [items, setItems] = useState<Equipment[]>([]);
   const [ownerBookings, setOwnerBookings] = useState<{ id: string; status: import('@khetrio/shared').BookingStatus; all_in_price_paise: number; time_range: string; completed_at: string | null; equipment_id: string }[]>([]);
   const [availabilityBlocks, setAvailabilityBlocks] = useState<{ id: string; equipment_id: string; time_range: string; reason: string }[]>([]);
@@ -62,10 +63,10 @@ export default function OwnerEquipmentScreen() {
   }, []);
 
   useEffect(() => {
-    if (user) {
-      loadList(user.id);
+    if (user && isOwnerOrAdmin) {
+      void loadList(user.id);
     }
-  }, [user, loadList]);
+  }, [user, isOwnerOrAdmin, loadList]);
 
   const handleConfirmPulse = async (equipmentId: string) => {
     const supabase = getSupabaseClient();
@@ -162,6 +163,20 @@ export default function OwnerEquipmentScreen() {
               style={styles.primaryButton}
             >
               <Text style={styles.primaryButtonText}>{t(lang, 'signIn')}</Text>
+            </Pressable>
+          </View>
+        ) : !isOwnerOrAdmin ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Owner Account Required</Text>
+            <Text style={styles.bodyText}>
+              Switch your role to Equipment Owner in Profile to add and manage machinery.
+            </Text>
+            <Pressable
+              onPress={() => router.push('/onboarding')}
+              accessibilityRole="button"
+              style={styles.primaryButton}
+            >
+              <Text style={styles.primaryButtonText}>Open Profile</Text>
             </Pressable>
           </View>
         ) : (
