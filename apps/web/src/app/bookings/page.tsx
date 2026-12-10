@@ -3,10 +3,26 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import {
+  AlertTriangle,
+  CheckCircle2,
+  CloudOff,
+  Flag,
+  Lock,
+  MessageCircle,
+  Phone,
+  RefreshCw,
+  ShieldAlert,
+  Sparkles,
+  Star,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import {
   DEMO_BOOKINGS,
+  DEMO_EQUIPMENT_CATALOG,
+  findRescueAlternatives,
   formatPaiseToInr,
   getBookingStatusTranslationKey,
-  getNearbyAlternatives,
   isContactUnlocked,
   reportCreateSchema,
   reviewCreateSchema,
@@ -18,11 +34,14 @@ import {
   type PrivateContact,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
-import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
+import { RentalPassQr } from '@/components/RentalPassQr';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import { readOfflineDrafts, removeOfflineDraft, saveOfflineDraft } from '@/lib/offline-drafts';
 import { createClient } from '@/lib/supabase/client';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
+
+const KHET_CLUSTER_STORAGE_KEY = 'khetrio_khetcluster_opt_in_v1';
 
 function readCookieLang(): PreferredLanguage {
   if (typeof document === 'undefined') return 'gu';
@@ -30,6 +49,14 @@ function readCookieLang(): PreferredLanguage {
     .split('; ')
     .find((row) => row.startsWith(`${LANGUAGE_COOKIE_NAME}=`));
   return normalizeLanguage(match?.split('=')[1]);
+}
+
+function sanitizePhoneHref(phone: string): string {
+  return phone.replace(/[^+\d]/g, '');
+}
+
+function sanitizeWhatsappNumber(phone: string): string {
+  return phone.replace(/\D/g, '');
 }
 
 export default function FarmerBookingsPage() {
@@ -45,6 +72,7 @@ export default function FarmerBookingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [clusterOptIn, setClusterOptIn] = useState(false);
 
   // Review & Report states
   const [reviewRating, setReviewRating] = useState<Record<string, number>>({});
@@ -120,8 +148,30 @@ export default function FarmerBookingsPage() {
 
   useEffect(() => {
     setLang(readCookieLang());
-    loadBookings();
+    try {
+      setClusterOptIn(window.localStorage.getItem(KHET_CLUSTER_STORAGE_KEY) === 'true');
+    } catch {
+      // Ignore storage access errors
+    }
+    void loadBookings();
+
+    const onLangChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<PreferredLanguage>).detail;
+      if (detail) setLang(detail);
+    };
+    window.addEventListener(LANGUAGE_CHANGE_EVENT, onLangChange);
+    return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLangChange);
   }, [loadBookings]);
+
+  const handleToggleClusterOptIn = () => {
+    const next = !clusterOptIn;
+    setClusterOptIn(next);
+    try {
+      window.localStorage.setItem(KHET_CLUSTER_STORAGE_KEY, String(next));
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const handleSyncDraft = async (draft: OfflineBookingDraft) => {
     const supabase = createClient();
@@ -129,7 +179,9 @@ export default function FarmerBookingsPage() {
       setError(t(lang, 'supabaseNotConfiguredBody'));
       return;
     }
-    const { data: { user } } = await supabase.auth.getUser();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
     if (!user) {
       setError(t(lang, 'draftNeedsSignIn'));
       return;
@@ -140,7 +192,6 @@ export default function FarmerBookingsPage() {
     }
     let draftToSync = draft;
     if (!draft.farmer_id) {
-      if (!window.confirm(t(lang, 'draftClaimConfirm'))) return;
       draftToSync = { ...draft, farmer_id: user.id };
       try {
         saveOfflineDraft(draftToSync);
@@ -181,13 +232,16 @@ export default function FarmerBookingsPage() {
   };
 
   const syncQueuedDrafts = useCallback(async () => {
-    if (!userId || typeof navigator === 'undefined' || !navigator.onLine || autoSyncing.current) return;
+    if (!userId || typeof navigator === 'undefined' || !navigator.onLine || autoSyncing.current)
+      return;
     autoSyncing.current = true;
     let synced = 0;
     try {
       const supabase = createClient();
       if (!supabase) return;
-      const { data: { user } } = await supabase.auth.getUser();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
       if (!user || user.id !== userId) return;
       for (const draft of readOfflineDrafts()) {
         if (draft.farmer_id !== user.id) continue;
@@ -206,11 +260,14 @@ export default function FarmerBookingsPage() {
           p_farmer_id: null,
         });
         if (rpcError) {
-          setError(rpcError.message.includes('EQUIPMENT_BLOCKED_FOR_WINDOW') || rpcError.message.includes('SLOT_ALREADY_BOOKED')
-            ? t(lang, 'unavailableWindowError')
-            : rpcError.message.includes('BOOKING_START_MUST_BE_FUTURE')
-              ? t(lang, 'invalidSearchWindow')
-              : rpcError.message);
+          setError(
+            rpcError.message.includes('EQUIPMENT_BLOCKED_FOR_WINDOW') ||
+              rpcError.message.includes('SLOT_ALREADY_BOOKED')
+              ? t(lang, 'unavailableWindowError')
+              : rpcError.message.includes('BOOKING_START_MUST_BE_FUTURE')
+                ? t(lang, 'invalidSearchWindow')
+                : rpcError.message
+          );
           break;
         }
         removeOfflineDraft(draft.idempotency_key);
@@ -227,7 +284,10 @@ export default function FarmerBookingsPage() {
   }, [lang, loadBookings, userId]);
 
   useEffect(() => {
-    const onOnline = () => { setIsOnline(true); void syncQueuedDrafts(); };
+    const onOnline = () => {
+      setIsOnline(true);
+      void syncQueuedDrafts();
+    };
     const onOffline = () => setIsOnline(false);
     setIsOnline(navigator.onLine);
     window.addEventListener('online', onOnline);
@@ -279,7 +339,7 @@ export default function FarmerBookingsPage() {
 
     const supabase = createClient();
     if (!supabase || !userId || usingDemoData) {
-      setNotice(`${t(lang, 'reviewSavedNotice')} (Demo Preview)`);
+      setNotice(`${t(lang, 'reviewSavedNotice')} (DEMO DATA Preview)`);
       return;
     }
 
@@ -320,7 +380,7 @@ export default function FarmerBookingsPage() {
 
     const supabase = createClient();
     if (!supabase || !userId || usingDemoData) {
-      setNotice(`${t(lang, 'reportSavedNotice')} (Demo Preview)`);
+      setNotice(`${t(lang, 'reportSavedNotice')} (DEMO DATA Preview)`);
       setReportTargetId(null);
       setReportDetails('');
       return;
@@ -344,8 +404,8 @@ export default function FarmerBookingsPage() {
   };
 
   return (
-    <main
-      className="min-h-screen px-4 py-8 sm:px-6"
+    <div
+      className="min-h-screen px-4 py-6 sm:px-6"
       style={{ backgroundColor: colors.ivory50, color: colors.ink900 }}
     >
       <div className="mx-auto max-w-4xl space-y-6">
@@ -358,26 +418,19 @@ export default function FarmerBookingsPage() {
           }}
         >
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <h1 className="text-2xl font-semibold sm:text-3xl">{t(lang, 'myBookingsTitle')}</h1>
-            <div className="flex flex-wrap gap-2">
-              <Link
-                href="/explore"
-                className="min-h-[44px] inline-flex items-center rounded-lg border px-4 py-2 text-base font-medium"
-                style={{ borderColor: colors.sage600, color: colors.ivory50 }}
-              >
-                {t(lang, 'exploreTitle')}
-              </Link>
-              <Link
-                href="/"
-                className="min-h-[44px] inline-flex items-center rounded-lg border px-4 py-2 text-base font-medium"
-                style={{ borderColor: colors.sage600, color: colors.ivory50 }}
-              >
-                {t(lang, 'backHome')}
-              </Link>
+            <div>
+              <h1 className="text-2xl font-bold sm:text-3xl">{t(lang, 'myBookingsTitle')}</h1>
+              <p className="mt-1 text-base" style={{ color: colors.sage200 }}>
+                {t(lang, 'contactLockedNotice')}
+              </p>
             </div>
-          </div>
-          <div className="mt-4">
-            <LanguageSwitcher currentLang={lang} onChange={setLang} />
+            <Link
+              href="/explore"
+              className="min-h-[44px] inline-flex items-center rounded-lg px-4 py-2 text-base font-semibold"
+              style={{ backgroundColor: colors.gold500, color: colors.ink900 }}
+            >
+              {t(lang, 'exploreTitle')}
+            </Link>
           </div>
         </header>
 
@@ -395,8 +448,19 @@ export default function FarmerBookingsPage() {
         )}
 
         {!isOnline && (
-          <div role="status" className="rounded-xl border p-4 text-base font-semibold" style={{ backgroundColor: colors.statusWarningBg, borderColor: colors.gold500, color: colors.statusWarning }}>
-            {t(lang, 'offlineDraftBanner')} · {drafts.length} {t(lang, 'offlineDraftsCount')}
+          <div
+            role="status"
+            className="rounded-xl border p-4 flex items-center gap-3 text-base font-semibold"
+            style={{
+              backgroundColor: colors.statusWarningBg,
+              borderColor: colors.gold500,
+              color: colors.statusWarning,
+            }}
+          >
+            <CloudOff className="w-5 h-5 shrink-0" aria-hidden="true" />
+            <span>
+              DRAFT_OFFLINE (Not yet synced) · {drafts.length} {t(lang, 'offlineDraftsCount')}
+            </span>
           </div>
         )}
 
@@ -420,8 +484,9 @@ export default function FarmerBookingsPage() {
           </p>
         )}
 
+        {/* Offline Booking Drafts Queue */}
         {drafts.length > 0 && (
-          <section className="space-y-3">
+          <section className="space-y-3" aria-label="Offline Booking Drafts">
             {drafts.map((draft) => (
               <article
                 key={draft.idempotency_key}
@@ -432,8 +497,19 @@ export default function FarmerBookingsPage() {
                   color: colors.statusWarning,
                 }}
               >
-                <p className="text-sm font-bold">{t(lang, 'offlineDraftBanner')}</p>
-                <p className="text-lg font-semibold" style={{ color: colors.ink900 }}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold uppercase"
+                    style={{ backgroundColor: colors.gold500, color: colors.ink900 }}
+                  >
+                    <CloudOff className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>DRAFT_OFFLINE (Not yet synced)</span>
+                  </span>
+                  <span className="text-xs font-mono tabular-nums">
+                    Key: {draft.idempotency_key.slice(0, 8)}…
+                  </span>
+                </div>
+                <p className="text-lg font-semibold tabular-nums" style={{ color: colors.ink900 }}>
                   {draft.equipment_title} · {formatPaiseToInr(draft.estimated_all_in_paise)}
                 </p>
                 <p className="text-base" style={{ color: colors.ink900 }}>
@@ -441,31 +517,39 @@ export default function FarmerBookingsPage() {
                 </p>
                 <div className="flex flex-wrap gap-3">
                   {!userId ? (
-                    <Link href="/login" className="min-h-[44px] inline-flex items-center rounded-lg px-4 py-2 text-base font-semibold" style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}>
+                    <Link
+                      href="/login"
+                      className="min-h-[44px] inline-flex items-center rounded-lg px-4 py-2 text-base font-semibold"
+                      style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                    >
                       {t(lang, 'signIn')}
                     </Link>
                   ) : !draft.farmer_id || draft.farmer_id === userId ? (
                     <button
                       type="button"
                       disabled={busyId === draft.idempotency_key}
-                      onClick={() => handleSyncDraft(draft)}
-                      className="min-h-[44px] rounded-lg px-4 py-2 text-base font-semibold"
+                      onClick={() => void handleSyncDraft(draft)}
+                      className="min-h-[44px] inline-flex items-center gap-2 rounded-lg px-4 py-2 text-base font-semibold disabled:opacity-60"
                       style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
                     >
-                      {t(lang, 'syncDraftNow')}
+                      <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                      <span>{t(lang, 'syncDraftNow')}</span>
                     </button>
-                  ) : <p className="text-sm">{t(lang, 'draftAccountMismatch')}</p>}
+                  ) : (
+                    <p className="text-sm">{t(lang, 'draftAccountMismatch')}</p>
+                  )}
                   <button
                     type="button"
                     onClick={() => setDrafts(removeOfflineDraft(draft.idempotency_key))}
-                    className="min-h-[44px] rounded-lg border px-4 py-2 text-base font-medium"
+                    className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-base font-medium"
                     style={{
                       backgroundColor: colors.ivory50,
                       borderColor: colors.sage600,
                       color: colors.ink900,
                     }}
                   >
-                    {t(lang, 'discardDraft')}
+                    <Trash2 className="w-4 h-4" aria-hidden="true" />
+                    <span>{t(lang, 'discardDraft')}</span>
                   </button>
                 </div>
               </article>
@@ -473,13 +557,17 @@ export default function FarmerBookingsPage() {
           </section>
         )}
 
+        {/* Issue Report Drawer */}
         {reportTargetId && (
           <form
             onSubmit={handleReportSubmit}
             className="rounded-xl border p-5 space-y-3"
             style={{ backgroundColor: colors.ivory100, borderColor: colors.statusDanger }}
           >
-            <h2 className="text-lg font-semibold">{t(lang, 'reportIssueDrawerTitle')}</h2>
+            <h2 className="inline-flex items-center gap-2 text-lg font-semibold">
+              <Flag className="w-5 h-5" style={{ color: colors.statusDanger }} aria-hidden="true" />
+              <span>{t(lang, 'reportIssueDrawerTitle')}</span>
+            </h2>
             <select
               value={reportReason}
               onChange={(e) => setReportReason(e.target.value)}
@@ -519,6 +607,7 @@ export default function FarmerBookingsPage() {
           </form>
         )}
 
+        {/* Bookings List */}
         {loading ? (
           <div
             className="h-48 animate-pulse rounded-xl border"
@@ -527,19 +616,15 @@ export default function FarmerBookingsPage() {
         ) : (
           <section className="space-y-4">
             {bookings.map((booking) => {
-              const contact = isContactUnlocked(booking.status)
-                ? unlockedContacts[booking.owner_id]
-                : undefined;
+              const contactUnlocked = isContactUnlocked(booking.status);
+              const contact = contactUnlocked ? unlockedContacts[booking.owner_id] : undefined;
+              const displayPhone =
+                contact?.phone_e164 ?? (usingDemoData ? '+91 98000 00201' : null);
+              const displayWhatsapp =
+                contact?.whatsapp_e164 ?? contact?.phone_e164 ?? (usingDemoData ? '+919800000201' : null);
               const showRentalPass =
                 booking.status === 'accepted' || booking.status === 'in_progress';
-              const showAlternatives =
-                booking.status === 'rejected' || booking.status === 'expired';
-              const alternatives = showAlternatives
-                ? getNearbyAlternatives(
-                    booking.equipment?.category ?? 'rotavator',
-                    booking.equipment_id
-                  )
-                : [];
+              const rescueMatches = findRescueAlternatives(booking, DEMO_EQUIPMENT_CATALOG);
 
               return (
                 <article
@@ -548,18 +633,30 @@ export default function FarmerBookingsPage() {
                   style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-semibold" style={{ color: colors.sage600 }}>
+                    <span
+                      className="text-sm font-bold font-mono tabular-nums"
+                      style={{ color: colors.sage600 }}
+                    >
                       {booking.booking_code}
                     </span>
                     <span
-                      className="rounded-full px-3 py-1 text-xs font-bold uppercase"
+                      className="rounded-md border px-3 py-1 text-xs font-bold uppercase"
                       style={{
-                        backgroundColor: isContactUnlocked(booking.status)
+                        backgroundColor: contactUnlocked
                           ? colors.statusSuccessBg
-                          : colors.ivory50,
-                        color: isContactUnlocked(booking.status)
+                          : booking.status === 'cancelled_by_owner' || booking.status === 'rejected'
+                            ? colors.statusDangerBg
+                            : colors.ivory50,
+                        borderColor: contactUnlocked
                           ? colors.statusSuccess
-                          : colors.ink900,
+                          : booking.status === 'cancelled_by_owner' || booking.status === 'rejected'
+                            ? colors.statusDanger
+                            : colors.sage200,
+                        color: contactUnlocked
+                          ? colors.statusSuccess
+                          : booking.status === 'cancelled_by_owner' || booking.status === 'rejected'
+                            ? colors.statusDanger
+                            : colors.ink900,
                       }}
                     >
                       {t(lang, getBookingStatusTranslationKey(booking.status))}
@@ -567,31 +664,32 @@ export default function FarmerBookingsPage() {
                   </div>
 
                   <div>
-                    <h2 className="text-xl font-semibold">
+                    <h2 className="text-xl font-bold">
                       {booking.equipment?.title ?? booking.work_type}
                     </h2>
-                    <p className="text-base" style={{ color: colors.sage600 }}>
+                    <p className="text-base tabular-nums" style={{ color: colors.sage600 }}>
                       {booking.work_type} · {booking.plot_village} ·{' '}
-                      {formatPaiseToInr(booking.all_in_price_paise)}
+                      <strong style={{ color: colors.ink900 }}>
+                        {formatPaiseToInr(booking.all_in_price_paise)}
+                      </strong>
                     </p>
+                    {booking.cancellation_reason && (
+                      <p className="mt-1 text-sm font-medium" style={{ color: colors.statusDanger }}>
+                        {booking.cancellation_reason}
+                      </p>
+                    )}
                   </div>
 
+                  {/* Khetrio Rental Pass with offline SVG QR */}
                   {showRentalPass && (
-                    <div
-                      className="rounded-xl border p-4 space-y-2"
-                      style={{
-                        backgroundColor: colors.forest900,
-                        borderColor: colors.gold500,
-                        color: colors.ivory50,
-                      }}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-sm font-bold uppercase" style={{ color: colors.gold500 }}>
-                          {t(lang, 'rentalPassTitle')}
-                        </span>
-                        <span className="text-base font-bold tabular-nums">{booking.booking_code}</span>
-                      </div>
-                      <p className="text-sm" style={{ color: colors.sage200 }}>
+                    <div className="space-y-2">
+                      <RentalPassQr
+                        bookingCode={booking.booking_code}
+                        village={booking.plot_village}
+                        amountLabel={formatPaiseToInr(booking.all_in_price_paise)}
+                        title={t(lang, 'rentalPassTitle')}
+                      />
+                      <p className="text-xs font-medium px-1" style={{ color: colors.sage600 }}>
                         {booking.price_breakdown.operator_included
                           ? t(lang, 'operatorIncluded')
                           : 'No Operator'}{' '}
@@ -600,37 +698,118 @@ export default function FarmerBookingsPage() {
                           ? t(lang, 'fuelIncluded')
                           : t(lang, 'fuelExtra')}
                       </p>
-                      <p className="text-base font-semibold tabular-nums">
-                        {t(lang, 'totalAllInLabel')}: {formatPaiseToInr(booking.all_in_price_paise)} ·{' '}
-                        {booking.plot_village}
-                      </p>
                     </div>
                   )}
 
-                  {isContactUnlocked(booking.status) ? (
+                  {/* Zero-trust Contact Privacy Gate */}
+                  {contactUnlocked ? (
                     <div
-                      className="rounded-lg border p-3 text-base"
+                      className="rounded-xl border p-4 space-y-3"
                       style={{
                         backgroundColor: colors.statusSuccessBg,
                         borderColor: colors.statusSuccess,
                         color: colors.statusSuccess,
                       }}
                     >
-                      <p className="font-semibold">{t(lang, 'contactUnlockedTitle')}</p>
-                      <p>
-                        {contact?.phone_e164 ?? (usingDemoData ? '+91 98000 00201 (Demo Owner)' : t(lang, 'contactUnavailable'))}
-                        {contact?.whatsapp_e164 ? ` · WhatsApp: ${contact.whatsapp_e164}` : ''}
+                      <p className="inline-flex items-center gap-2 font-semibold text-base">
+                        <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+                        <span>{t(lang, 'contactUnlockedTitle')}</span>
                       </p>
+                      {displayPhone ? (
+                        <div className="flex flex-wrap gap-2">
+                          <a
+                            href={`tel:${sanitizePhoneHref(displayPhone)}`}
+                            className="min-h-[44px] inline-flex items-center gap-2 rounded-lg px-4 py-2 text-base font-semibold tabular-nums"
+                            style={{ backgroundColor: colors.forest900, color: colors.ivory50 }}
+                          >
+                            <Phone className="w-4 h-4" aria-hidden="true" />
+                            <span>
+                              {displayPhone}
+                              {usingDemoData ? ' (DEMO)' : ''}
+                            </span>
+                          </a>
+                          {displayWhatsapp && (
+                            <a
+                              href={`https://wa.me/${sanitizeWhatsappNumber(displayWhatsapp)}?text=${encodeURIComponent(`Namaste, regarding Khetrio booking ${booking.booking_code} (${booking.plot_village}).`)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-base font-semibold"
+                              style={{
+                                backgroundColor: colors.ivory50,
+                                borderColor: colors.forest700,
+                                color: colors.forest900,
+                              }}
+                            >
+                              <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                              <span>{t(lang, 'whatsappOwner')}</span>
+                            </a>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-base">{t(lang, 'contactUnavailable')}</p>
+                      )}
                     </div>
                   ) : (
-                    <p className="text-sm" style={{ color: colors.sage600 }}>
-                      {t(lang, 'contactLockedNotice')}
+                    <p
+                      className="inline-flex items-center gap-2 text-sm font-medium"
+                      style={{ color: colors.sage600 }}
+                    >
+                      <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>{t(lang, 'contactLockedNotice')}</span>
                     </p>
                   )}
 
+                  {/* Rescue Booking Matcher (on rejected / cancelled_by_owner / expired) */}
+                  {rescueMatches.length > 0 && (
+                    <div
+                      className="rounded-xl border p-4 space-y-3"
+                      style={{ backgroundColor: colors.gold100, borderColor: colors.gold500 }}
+                    >
+                      <div className="flex items-start gap-2">
+                        <ShieldAlert
+                          className="w-5 h-5 shrink-0 mt-0.5"
+                          style={{ color: colors.statusWarning }}
+                          aria-hidden="true"
+                        />
+                        <div>
+                          <p className="text-base font-bold">{t(lang, 'rescueTitle')}</p>
+                          <p className="text-sm" style={{ color: colors.ink900 }}>
+                            {t(lang, 'rescueSubtitle')}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {rescueMatches.map((alt) => (
+                          <div
+                            key={alt.id}
+                            className="rounded-lg border p-3 flex flex-col justify-between gap-2"
+                            style={{ backgroundColor: colors.ivory50, borderColor: colors.gold500 }}
+                          >
+                            <div>
+                              <p className="text-base font-semibold">{alt.title}</p>
+                              <p className="text-sm tabular-nums" style={{ color: colors.sage600 }}>
+                                {alt.village} · {alt.distance_km.toFixed(1)} km ·{' '}
+                                {formatPaiseToInr(alt.hourly_rate_paise)}
+                                {t(lang, 'perHour')}
+                              </p>
+                            </div>
+                            <Link
+                              href={`/equipment/${alt.id}/book`}
+                              className="min-h-[44px] inline-flex items-center justify-center rounded-lg px-3 py-2 text-sm font-semibold"
+                              style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                            >
+                              {t(lang, 'rescueOneTapBook')}
+                            </Link>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 1-5 Star Review Form on Completed Bookings */}
                   {booking.status === 'completed' && (
                     <div
-                      className="rounded-lg border p-4 space-y-3"
+                      className="rounded-xl border p-4 space-y-3"
                       style={{ backgroundColor: colors.ivory50, borderColor: colors.sage200 }}
                     >
                       <h3 className="text-base font-semibold">{t(lang, 'rateAndReviewTitle')}</h3>
@@ -644,14 +823,15 @@ export default function FarmerBookingsPage() {
                               onClick={() =>
                                 setReviewRating((prev) => ({ ...prev, [booking.id]: star }))
                               }
-                              className="min-h-[44px] min-w-[44px] rounded-lg border px-3 text-base font-bold"
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1 rounded-lg border px-3 text-base font-bold tabular-nums"
                               style={{
                                 backgroundColor: selected ? colors.gold500 : colors.ivory100,
                                 borderColor: colors.gold500,
                                 color: colors.ink900,
                               }}
                             >
-                              {star} ★
+                              <span>{star}</span>
+                              <Star className="w-4 h-4 fill-current" aria-hidden="true" />
                             </button>
                           );
                         })}
@@ -669,7 +849,7 @@ export default function FarmerBookingsPage() {
                       <button
                         type="button"
                         disabled={busyId === booking.id}
-                        onClick={() => handleReviewSubmit(booking)}
+                        onClick={() => void handleReviewSubmit(booking)}
                         className="min-h-[44px] rounded-lg px-4 py-2 text-base font-semibold"
                         style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
                       >
@@ -678,13 +858,14 @@ export default function FarmerBookingsPage() {
                     </div>
                   )}
 
+                  {/* Actions */}
                   <div className="flex flex-wrap gap-3 pt-1">
                     {!usingDemoData &&
                       (booking.status === 'pending' || booking.status === 'accepted') && (
                         <button
                           type="button"
                           disabled={busyId === booking.id}
-                          onClick={() => handleTransition(booking.id, 'cancelled_by_farmer')}
+                          onClick={() => void handleTransition(booking.id, 'cancelled_by_farmer')}
                           className="min-h-[44px] rounded-lg border px-4 py-2 text-base font-medium"
                           style={{
                             backgroundColor: colors.ivory50,
@@ -699,7 +880,7 @@ export default function FarmerBookingsPage() {
                       <button
                         type="button"
                         disabled={busyId === booking.id}
-                        onClick={() => handleTransition(booking.id, 'completed')}
+                        onClick={() => void handleTransition(booking.id, 'completed')}
                         className="min-h-[44px] rounded-lg px-4 py-2 text-base font-semibold"
                         style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
                       >
@@ -709,47 +890,66 @@ export default function FarmerBookingsPage() {
                     <button
                       type="button"
                       onClick={() => setReportTargetId(booking.id)}
-                      className="min-h-[44px] rounded-lg border px-4 py-2 text-sm font-medium"
+                      className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium"
                       style={{
                         backgroundColor: colors.ivory50,
                         borderColor: colors.sage600,
                         color: colors.ink900,
                       }}
                     >
-                      {t(lang, 'reportIssueDrawerTitle')}
+                      <AlertTriangle className="w-4 h-4" aria-hidden="true" />
+                      <span>{t(lang, 'reportIssueDrawerTitle')}</span>
                     </button>
                   </div>
-
-                  {alternatives.length > 0 && (
-                    <div
-                      className="rounded-lg border p-4 space-y-2"
-                      style={{ backgroundColor: colors.ivory50, borderColor: colors.gold500 }}
-                    >
-                      <p className="text-base font-semibold">{t(lang, 'nearbyAlternativesTitle')}</p>
-                      <div className="flex flex-wrap gap-2">
-                        {alternatives.map((alt) => (
-                          <Link
-                            key={alt.id}
-                            href={`/equipment/${alt.id}`}
-                            className="min-h-[44px] inline-flex items-center rounded-lg border px-3 py-2 text-sm font-semibold"
-                            style={{
-                              backgroundColor: colors.gold100,
-                              borderColor: colors.gold500,
-                              color: colors.ink900,
-                            }}
-                          >
-                            {alt.title} ({alt.distance_km.toFixed(1)} km)
-                          </Link>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </article>
               );
             })}
           </section>
         )}
+
+        {/* KhetCluster Voluntary Neighborhood Coordination Card */}
+        <section
+          className="rounded-xl border p-5 space-y-3"
+          style={{ backgroundColor: colors.ivory100, borderColor: colors.sage600 }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="inline-flex items-center gap-2 text-lg font-bold">
+              <Users className="w-5 h-5" style={{ color: colors.forest700 }} aria-hidden="true" />
+              <span>{t(lang, 'khetClusterTitle')}</span>
+            </h2>
+            <span
+              className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-bold"
+              style={{
+                backgroundColor: colors.statusWarningBg,
+                borderColor: colors.gold500,
+                color: colors.statusWarning,
+              }}
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{t(lang, 'khetClusterBetaTag')}</span>
+            </span>
+          </div>
+          <p className="text-base" style={{ color: colors.sage600 }}>
+            {t(lang, 'khetClusterBody')}
+          </p>
+          <button
+            type="button"
+            onClick={handleToggleClusterOptIn}
+            aria-pressed={clusterOptIn}
+            className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-base font-semibold"
+            style={{
+              backgroundColor: clusterOptIn ? colors.statusSuccessBg : colors.forest700,
+              borderColor: clusterOptIn ? colors.statusSuccess : colors.forest700,
+              color: clusterOptIn ? colors.statusSuccess : colors.ivory50,
+            }}
+          >
+            <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+            <span>
+              {clusterOptIn ? t(lang, 'khetClusterOptedIn') : t(lang, 'khetClusterOptIn')}
+            </span>
+          </button>
+        </section>
       </div>
-    </main>
+    </div>
   );
 }

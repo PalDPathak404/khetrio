@@ -63,6 +63,56 @@ export function getNearbyAlternatives(
     .slice(0, limit);
 }
 
+/**
+ * Recommends verified, available replacement machinery within the farmer's taluka/radius
+ * when an owner declines (`rejected`) or cancels (`cancelled_by_owner`) an accepted booking.
+ */
+export function findRescueAlternatives(
+  cancelledOrRejectedBooking: Pick<
+    BookingWithEquipment,
+    'equipment_id' | 'owner_id' | 'status' | 'plot_village' | 'equipment'
+  >,
+  catalog: readonly EquipmentListingItem[] = DEMO_EQUIPMENT_CATALOG,
+  maxRadiusKm: number = 35,
+  limit: number = 3
+): EquipmentListingItem[] {
+  if (
+    cancelledOrRejectedBooking.status !== 'rejected' &&
+    cancelledOrRejectedBooking.status !== 'cancelled_by_owner' &&
+    cancelledOrRejectedBooking.status !== 'expired'
+  ) {
+    return [];
+  }
+
+  const targetCategory = cancelledOrRejectedBooking.equipment?.category;
+  const excludeOwner = cancelledOrRejectedBooking.status === 'cancelled_by_owner';
+  const plotVillageLower = cancelledOrRejectedBooking.plot_village.trim().toLowerCase();
+
+  const eligible = catalog.filter((item) => {
+    if (item.id === cancelledOrRejectedBooking.equipment_id) return false;
+    if (excludeOwner && item.owner_id === cancelledOrRejectedBooking.owner_id) return false;
+    if (item.is_available_for_window === false) return false;
+    if (item.distance_km > maxRadiusKm) return false;
+    return true;
+  });
+
+  const scoreItem = (item: EquipmentListingItem): number => {
+    let score = 0;
+    if (item.equipment_verified_at) score += 100;
+    if (targetCategory && item.category === targetCategory) score += 60;
+    if (
+      item.village.toLowerCase() === plotVillageLower ||
+      item.taluka.toLowerCase() === plotVillageLower
+    ) {
+      score += 30;
+    }
+    score -= Math.min(item.distance_km, maxRadiusKm);
+    return score;
+  };
+
+  return [...eligible].sort((a, b) => scoreItem(b) - scoreItem(a)).slice(0, limit);
+}
+
 export const DEMO_BOOKINGS: readonly BookingWithEquipment[] = [
   {
     id: 'cccccccc-cccc-4ccc-8ccc-cccccccccc01',
@@ -194,6 +244,50 @@ export const DEMO_BOOKINGS: readonly BookingWithEquipment[] = [
       category: 'seed_drill',
       village: 'Shapar',
       brand_model: 'Shaktiman 9-Row',
+    },
+  },
+  {
+    id: 'cccccccc-cccc-4ccc-8ccc-cccccccccc04',
+    booking_code: 'KHT-100004',
+    equipment_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa05',
+    farmer_id: '11111111-1111-4111-8111-111111111101',
+    owner_id: '22222222-2222-4222-8222-222222222202',
+    created_by_coordinator_id: null,
+    idempotency_key: 'dddddddd-dddd-4ddd-8ddd-dddddddddd04',
+    time_range: '[2026-12-16T07:00:00+05:30,2026-12-16T10:00:00+05:30)',
+    pricing_unit: 'hourly',
+    quantity: 3,
+    delivery_required: true,
+    work_type: 'Groundnut harvesting',
+    plot_village: 'Ribda',
+    farmer_notes: 'Dry field ready for digging',
+    all_in_price_paise: 455000,
+    price_breakdown: {
+      pricing_unit: 'hourly',
+      unit_rate_paise: 140000,
+      quantity: 3,
+      base_paise: 420000,
+      delivery_required: true,
+      delivery_fee_paise: 35000,
+      operator_included: true,
+      fuel_included: true,
+      all_in_price_paise: 455000,
+    },
+    settlement_status: 'unpaid',
+    status: 'cancelled_by_owner',
+    expires_at: '2026-12-15T20:00:00+05:30',
+    accepted_at: '2026-12-10T06:00:00+05:30',
+    completed_at: null,
+    cancelled_at: '2026-12-10T08:00:00+05:30',
+    cancellation_reason: 'Hydraulic hose breakdown before dispatch',
+    created_at: '2026-12-10T05:30:00+05:30',
+    updated_at: '2026-12-10T08:00:00+05:30',
+    equipment: {
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa05',
+      title: 'Groundnut Digger & Harvester',
+      category: 'harvester',
+      village: 'Gondal',
+      brand_model: 'Khedut Groundnut Digger',
     },
   },
 ] as const;

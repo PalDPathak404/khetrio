@@ -1,0 +1,485 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import {
+  DEMO_BOOKINGS,
+  DEMO_EQUIPMENT_CATALOG,
+  LANGUAGE_LABELS,
+  formatPaiseToInr,
+  getBookingStatusTranslationKey,
+  summarizeOwnerEarnings,
+  t,
+  type BookingStatus,
+  type BookingWithEquipment,
+  type Equipment,
+  type PreferredLanguage,
+  type SettlementStatus,
+} from '@khetrio/shared';
+import { colors, radii, spacing, touchTargets, typography } from '@khetrio/ui-tokens';
+import { useAuth } from '../../src/context/AuthContext';
+import { getSupabaseClient } from '../../src/lib/supabase';
+
+const LANGUAGES: readonly PreferredLanguage[] = ['gu', 'hi', 'en'];
+
+export default function ProfileOwnerTabScreen() {
+  const router = useRouter();
+  const { lang, setLang, user, profile, toggleRole, signOut } = useAuth();
+  const [ownerItems, setOwnerItems] = useState<Equipment[]>([]);
+  const [ownerBookings, setOwnerBookings] = useState<BookingWithEquipment[]>([...DEMO_BOOKINGS]);
+  const [usingDemoData, setUsingDemoData] = useState(!user);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const loadOwnerHub = useCallback(async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !user) {
+      setOwnerItems(
+        DEMO_EQUIPMENT_CATALOG.slice(0, 2).map((item) => ({
+          ...item,
+          is_active: true,
+          created_at: '2026-12-01T10:00:00Z',
+          updated_at: '2026-12-10T05:00:00Z',
+        }))
+      );
+      setOwnerBookings([...DEMO_BOOKINGS]);
+      setUsingDemoData(true);
+      return;
+    }
+
+    const [{ data: eqData }, { data: bkData }] = await Promise.all([
+      supabase.from('equipment').select('*').eq('owner_id', user.id).order('created_at', { ascending: false }),
+      supabase
+        .from('bookings')
+        .select('*, equipment(id, title, category, village, brand_model)')
+        .eq('owner_id', user.id)
+        .order('created_at', { ascending: false }),
+    ]);
+
+    setOwnerItems((eqData as Equipment[]) ?? []);
+    setOwnerBookings((bkData as BookingWithEquipment[]) ?? []);
+    setUsingDemoData(false);
+  }, [user]);
+
+  useEffect(() => {
+    void loadOwnerHub();
+  }, [loadOwnerHub]);
+
+  const handleConfirmPulse = async (equipmentId: string) => {
+    if (usingDemoData) {
+      setNotice(`${t(lang, 'confirmedJustNow')} (DEMO DATA Preview)`);
+      return;
+    }
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    setBusyId(equipmentId);
+    const { error: upErr } = await supabase
+      .from('equipment')
+      .update({ availability_confirmed_at: new Date().toISOString() })
+      .eq('id', equipmentId);
+    setBusyId(null);
+    if (upErr) setError(upErr.message);
+    else {
+      setNotice(t(lang, 'confirmedJustNow'));
+      await loadOwnerHub();
+    }
+  };
+
+  const handleAccept = async (bookingId: string) => {
+    const supabase = getSupabaseClient();
+    if (!supabase || usingDemoData) return;
+    setBusyId(bookingId);
+    setError(null);
+    const { error: rpcErr } = await supabase.rpc('accept_booking', { p_booking_id: bookingId });
+    setBusyId(null);
+    if (rpcErr) {
+      setError(
+        rpcErr.message.includes('SLOT_ALREADY_BOOKED') || rpcErr.code === '23P01'
+          ? t(lang, 'slotConflictError')
+          : rpcErr.message
+      );
+      return;
+    }
+    await loadOwnerHub();
+  };
+
+  const handleTransition = async (bookingId: string, nextStatus: BookingStatus) => {
+    const supabase = getSupabaseClient();
+    if (!supabase || usingDemoData) return;
+    setBusyId(bookingId);
+    setError(null);
+    const { error: rpcErr } = await supabase.rpc('transition_booking_status', {
+      p_booking_id: bookingId,
+      p_next_status: nextStatus,
+      p_reason: null,
+    });
+    setBusyId(null);
+    if (rpcErr) setError(rpcErr.message);
+    else await loadOwnerHub();
+  };
+
+  const handleSettlement = async (bookingId: string, nextSettlement: SettlementStatus) => {
+    setError(null);
+    if (usingDemoData) {
+      setOwnerBookings((prev) =>
+        prev.map((b) => (b.id === bookingId ? { ...b, settlement_status: nextSettlement } : b))
+      );
+      setNotice(
+        `${t(lang, 'settlementLabel')}: ${
+          nextSettlement === 'cash_settled' ? t(lang, 'settlementCash') : t(lang, 'settlementUpi')
+        } (DEMO)`
+      );
+      return;
+    }
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    setBusyId(bookingId);
+    const { error: upErr } = await supabase
+      .from('bookings')
+      .update({ settlement_status: nextSettlement })
+      .eq('id', bookingId);
+    setBusyId(null);
+    if (upErr) setError(upErr.message);
+    else await loadOwnerHub();
+  };
+
+  const summary = summarizeOwnerEarnings(ownerItems, ownerBookings);
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <ScrollView contentContainerStyle={styles.container}>
+        <Text style={styles.screenTitle}>{t(lang, 'profileOwnerHubTitle')}</Text>
+
+        {/* Account & Language Card */}
+        <View style={styles.heroCard}>
+          <Text style={styles.heroName}>
+            {profile?.full_name ?? (user ? user.email ?? 'Signed-in User' : 'Guest Mode')}
+          </Text>
+          <Text style={styles.heroSub}>
+            {profile
+              ? `${profile.role.toUpperCase()} · ${profile.village ?? 'Gujarat'}`
+              : t(lang, 'demoDataBanner')}
+          </Text>
+
+          <View style={styles.langRow}>
+            {LANGUAGES.map((code) => {
+              const active = code === lang;
+              return (
+                <Pressable
+                  key={code}
+                  onPress={() => setLang(code)}
+                  style={[styles.langChip, active && styles.langChipActive]}
+                >
+                  <Text style={[styles.langChipText, active && styles.langChipTextActive]}>
+                    {LANGUAGE_LABELS[code]}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <View style={styles.actionRow}>
+            {user ? (
+              <>
+                {profile && (profile.role === 'farmer' || profile.role === 'owner') && (
+                  <Pressable onPress={() => void toggleRole()} style={styles.goldButton}>
+                    <Ionicons name="swap-horizontal" size={18} color={colors.ink900} />
+                    <Text style={styles.goldButtonText}>
+                      {profile.role === 'farmer' ? t(lang, 'switchToOwner') : t(lang, 'switchToFarmer')}
+                    </Text>
+                  </Pressable>
+                )}
+                <Pressable onPress={() => void signOut()} style={styles.outlineLightBtn}>
+                  <Text style={styles.outlineLightText}>{t(lang, 'signOut')}</Text>
+                </Pressable>
+              </>
+            ) : (
+              <Pressable onPress={() => router.push('/login')} style={styles.goldButton}>
+                <Ionicons name="log-in-outline" size={18} color={colors.ink900} />
+                <Text style={styles.goldButtonText}>{t(lang, 'signIn')}</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+
+        {error && <Text style={styles.errorText}>{error}</Text>}
+        {notice && <Text style={styles.noticeText}>{notice}</Text>}
+
+        {/* Owner Earnings Summary */}
+        <Text style={styles.sectionTitle}>{t(lang, 'earningsTitle')}</Text>
+        <View style={styles.statsGrid}>
+          <View style={styles.statBox}>
+            <Text style={styles.captionText}>{t(lang, 'completedEarnings')}</Text>
+            <Text style={styles.statValue}>{formatPaiseToInr(summary.completedEarningsPaise)}</Text>
+          </View>
+          <View style={styles.statBox}>
+            <Text style={styles.captionText}>{t(lang, 'confirmedUpcomingValue')}</Text>
+            <Text style={styles.statValue}>
+              {formatPaiseToInr(summary.confirmedUpcomingValuePaise)}
+            </Text>
+          </View>
+          <View style={styles.statBox}>
+            <Text style={styles.captionText}>{t(lang, 'completedJobs')}</Text>
+            <Text style={styles.statValue}>{summary.completedJobs}</Text>
+          </View>
+          <View style={styles.statBox}>
+            <Text style={styles.captionText}>{t(lang, 'activeFleet')}</Text>
+            <Text style={styles.statValue}>{summary.activeFleetCount}</Text>
+          </View>
+        </View>
+
+        {/* Fleet & Confirm Available Now */}
+        <View style={styles.rowBetween}>
+          <Text style={styles.sectionTitle}>{t(lang, 'ownerEquipmentTitle')}</Text>
+          <Pressable onPress={() => router.push('/owner-equipment')}>
+            <Text style={styles.linkText}>{t(lang, 'addEquipment')}</Text>
+          </Pressable>
+        </View>
+
+        {ownerItems.map((item) => (
+          <View key={item.id} style={styles.card}>
+            <Text style={styles.cardTitle}>{item.title}</Text>
+            <Text style={styles.captionText}>
+              {item.village} · {formatPaiseToInr(item.hourly_rate_paise)}
+              {t(lang, 'perHour')}
+            </Text>
+            <Pressable
+              disabled={busyId === item.id}
+              onPress={() => void handleConfirmPulse(item.id)}
+              style={styles.primaryButton}
+            >
+              <Ionicons name="checkmark-circle-outline" size={18} color={colors.ivory50} />
+              <Text style={styles.primaryButtonText}>{t(lang, 'confirmAvailableNow')}</Text>
+            </Pressable>
+          </View>
+        ))}
+
+        {/* Owner Booking Inbox + Settlement Toggle */}
+        <View style={styles.rowBetween}>
+          <Text style={styles.sectionTitle}>{t(lang, 'ownerBookingsTitle')}</Text>
+          <Pressable onPress={() => router.push('/owner-bookings')}>
+            <Text style={styles.linkText}>Full Inbox</Text>
+          </Pressable>
+        </View>
+
+        {ownerBookings.slice(0, 4).map((booking) => (
+          <View key={booking.id} style={styles.card}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.codeText}>{booking.booking_code}</Text>
+              <Text style={styles.statusText}>
+                {t(lang, getBookingStatusTranslationKey(booking.status))}
+              </Text>
+            </View>
+            <Text style={styles.cardTitle}>
+              {booking.equipment?.title ?? booking.work_type}
+            </Text>
+            <Text style={styles.captionText}>
+              {booking.plot_village} · {formatPaiseToInr(booking.all_in_price_paise)} ·{' '}
+              {t(lang, 'settlementLabel')}: {booking.settlement_status}
+            </Text>
+
+            {!usingDemoData && booking.status === 'pending' && (
+              <View style={styles.actionRow}>
+                <Pressable
+                  disabled={busyId === booking.id}
+                  onPress={() => void handleAccept(booking.id)}
+                  style={styles.primaryButton}
+                >
+                  <Text style={styles.primaryButtonText}>{t(lang, 'acceptBookingBtn')}</Text>
+                </Pressable>
+                <Pressable
+                  disabled={busyId === booking.id}
+                  onPress={() => void handleTransition(booking.id, 'rejected')}
+                  style={styles.dangerButton}
+                >
+                  <Text style={styles.dangerButtonText}>{t(lang, 'rejectBookingBtn')}</Text>
+                </Pressable>
+              </View>
+            )}
+
+            {!usingDemoData && booking.status === 'accepted' && (
+              <Pressable
+                disabled={busyId === booking.id}
+                onPress={() => void handleTransition(booking.id, 'in_progress')}
+                style={styles.primaryButton}
+              >
+                <Text style={styles.primaryButtonText}>{t(lang, 'startWorkBtn')}</Text>
+              </Pressable>
+            )}
+
+            {!usingDemoData && booking.status === 'in_progress' && (
+              <Pressable
+                disabled={busyId === booking.id}
+                onPress={() => void handleTransition(booking.id, 'completed')}
+                style={styles.primaryButton}
+              >
+                <Text style={styles.primaryButtonText}>{t(lang, 'markCompletedBtn')}</Text>
+              </Pressable>
+            )}
+
+            {booking.settlement_status === 'unpaid' &&
+              ['accepted', 'in_progress', 'completed'].includes(booking.status) && (
+                <View style={styles.actionRow}>
+                  <Pressable
+                    onPress={() => void handleSettlement(booking.id, 'cash_settled')}
+                    style={styles.secondaryButton}
+                  >
+                    <Text style={styles.secondaryButtonText}>{t(lang, 'markCashSettled')}</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void handleSettlement(booking.id, 'upi_settled')}
+                    style={styles.secondaryButton}
+                  >
+                    <Text style={styles.secondaryButtonText}>{t(lang, 'markUpiSettled')}</Text>
+                  </Pressable>
+                </View>
+              )}
+          </View>
+        ))}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: colors.ivory50 },
+  container: { padding: spacing.lg, gap: spacing.md },
+  screenTitle: { color: colors.forest900, fontSize: 24, fontWeight: '800' },
+  heroCard: {
+    backgroundColor: colors.forest900,
+    borderRadius: radii.lg,
+    padding: spacing.lg,
+    gap: spacing.sm,
+  },
+  heroName: { color: colors.ivory50, fontSize: 20, fontWeight: '800' },
+  heroSub: { color: colors.sage200, fontSize: 14 },
+  langRow: { flexDirection: 'row', gap: spacing.xs, flexWrap: 'wrap' },
+  langChip: {
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    justifyContent: 'center',
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.sage600,
+  },
+  langChipActive: { backgroundColor: colors.ivory50, borderColor: colors.ivory50 },
+  langChipText: { color: colors.ivory50, fontSize: 15, fontWeight: '700' },
+  langChipTextActive: { color: colors.forest900 },
+  goldButton: {
+    flex: 1,
+    minHeight: touchTargets.mobileMinDp,
+    backgroundColor: colors.gold500,
+    borderRadius: radii.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.md,
+  },
+  goldButtonText: { color: colors.ink900, fontSize: 15, fontWeight: '700' },
+  outlineLightBtn: {
+    minHeight: touchTargets.mobileMinDp,
+    borderWidth: 1,
+    borderColor: colors.sage200,
+    borderRadius: radii.md,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: spacing.md,
+  },
+  outlineLightText: { color: colors.ivory50, fontSize: 15, fontWeight: '700' },
+  errorText: {
+    backgroundColor: colors.statusDangerBg,
+    color: colors.statusDanger,
+    padding: spacing.md,
+    borderRadius: radii.md,
+    fontSize: 15,
+  },
+  noticeText: {
+    backgroundColor: colors.statusSuccessBg,
+    color: colors.statusSuccess,
+    padding: spacing.md,
+    borderRadius: radii.md,
+    fontSize: 15,
+  },
+  sectionTitle: { color: colors.ink900, fontSize: 19, fontWeight: '800' },
+  linkText: { color: colors.forest700, fontSize: 15, fontWeight: '700' },
+  statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  statBox: {
+    width: '48%',
+    backgroundColor: colors.ivory100,
+    borderColor: colors.sage200,
+    borderWidth: 1,
+    borderRadius: radii.lg,
+    padding: spacing.md,
+    gap: 4,
+  },
+  statValue: {
+    color: colors.ink900,
+    fontSize: 20,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  card: {
+    backgroundColor: colors.ivory100,
+    borderColor: colors.sage200,
+    borderWidth: 1,
+    borderRadius: radii.lg,
+    padding: spacing.lg,
+    gap: spacing.sm,
+  },
+  rowBetween: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  codeText: { color: colors.sage600, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  statusText: { color: colors.forest900, fontSize: 13, fontWeight: '800', textTransform: 'uppercase' },
+  cardTitle: { color: colors.ink900, fontSize: 17, fontWeight: '800' },
+  captionText: { color: colors.sage600, fontSize: 14, fontVariant: ['tabular-nums'] },
+  actionRow: { flexDirection: 'row', gap: spacing.sm },
+  primaryButton: {
+    flex: 1,
+    minHeight: touchTargets.mobileMinDp,
+    backgroundColor: colors.forest700,
+    borderRadius: radii.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.md,
+  },
+  primaryButtonText: { color: colors.ivory50, fontSize: 15, fontWeight: '700' },
+  secondaryButton: {
+    flex: 1,
+    minHeight: touchTargets.mobileMinDp,
+    backgroundColor: colors.ivory50,
+    borderColor: colors.sage600,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: spacing.sm,
+  },
+  secondaryButtonText: { color: colors.ink900, fontSize: 14, fontWeight: '700' },
+  dangerButton: {
+    flex: 1,
+    minHeight: touchTargets.mobileMinDp,
+    backgroundColor: colors.ivory50,
+    borderColor: colors.statusDanger,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: spacing.md,
+  },
+  dangerButtonText: { color: colors.statusDanger, fontSize: 15, fontWeight: '700' },
+});

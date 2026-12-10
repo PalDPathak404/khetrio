@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { KeyRound, Mail, Phone, ShieldCheck } from 'lucide-react';
 import { t, type PreferredLanguage } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
-import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import { createClient } from '@/lib/supabase/client';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
@@ -18,6 +18,29 @@ function readCookieLang(): PreferredLanguage {
     .split('; ')
     .find((row) => row.startsWith(`${LANGUAGE_COOKIE_NAME}=`));
   return normalizeLanguage(match?.split('=')[1]);
+}
+
+function GoogleMark() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3c-1.07.72-2.45 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.97H1.25v3.09A12 12 0 0 0 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.25 14.27a7.2 7.2 0 0 1 0-4.54V6.64H1.25a12 12 0 0 0 0 10.72l4-3.09Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.76c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.23 0 12 0A12 12 0 0 0 1.25 6.64l4 3.09C6.2 6.88 8.86 4.76 12 4.76Z"
+      />
+    </svg>
+  );
 }
 
 export default function LoginPage() {
@@ -37,6 +60,18 @@ export default function LoginPage() {
 
   useEffect(() => {
     setLang(readCookieLang());
+    const params = new URLSearchParams(window.location.search);
+    const errParam = params.get('error');
+    if (errParam) {
+      setError(t(readCookieLang(), 'googleSignInError'));
+    }
+
+    const onLangChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<PreferredLanguage>).detail;
+      if (detail) setLang(detail);
+    };
+    window.addEventListener(LANGUAGE_CHANGE_EVENT, onLangChange);
+    return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLangChange);
   }, []);
 
   const handleSendOtp = async (e: FormEvent) => {
@@ -97,7 +132,9 @@ export default function LoginPage() {
       setError(signInError.message);
       return;
     }
-    const { data: { user } } = await supabase.auth.getUser();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
     const { data: profile } = user
       ? await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle()
       : { data: null };
@@ -121,7 +158,7 @@ export default function LoginPage() {
   };
 
   return (
-    <main
+    <div
       className="min-h-screen px-4 py-8 sm:px-6"
       style={{ backgroundColor: colors.ivory50, color: colors.ink900 }}
     >
@@ -134,24 +171,14 @@ export default function LoginPage() {
             color: colors.ivory50,
           }}
         >
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-semibold">{t(lang, 'appName')}</h1>
-              <p className="mt-1 text-base" style={{ color: colors.sage200 }}>
-                {t(lang, 'tagline')}
-              </p>
-            </div>
-            <Link
-              href="/"
-              className="min-h-[44px] inline-flex items-center rounded-lg border px-3 py-2 text-base font-medium"
-              style={{ borderColor: colors.sage600, color: colors.ivory50 }}
-            >
-              {t(lang, 'backHome')}
-            </Link>
-          </div>
-          <div className="mt-4">
-            <LanguageSwitcher currentLang={lang} onChange={setLang} />
-          </div>
+          <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider" style={{ color: colors.gold500 }}>
+            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+            <span>{t(lang, 'signIn')}</span>
+          </p>
+          <h1 className="mt-1 text-2xl font-bold sm:text-3xl">{t(lang, 'appName')}</h1>
+          <p className="mt-1 text-base" style={{ color: colors.sage200 }}>
+            {t(lang, 'tagline')}
+          </p>
         </header>
 
         {!configured ? (
@@ -171,43 +198,6 @@ export default function LoginPage() {
             className="rounded-xl border p-6 space-y-5"
             style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
           >
-            <div className="flex gap-2" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'otp'}
-                onClick={() => {
-                  setTab('otp');
-                  setError(null);
-                }}
-                className="min-h-[44px] flex-1 rounded-lg border px-4 py-2 text-base font-semibold"
-                style={{
-                  backgroundColor: tab === 'otp' ? colors.forest700 : colors.ivory50,
-                  borderColor: colors.forest700,
-                  color: tab === 'otp' ? colors.ivory50 : colors.ink900,
-                }}
-              >
-                {t(lang, 'phoneOtpTab')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'email'}
-                onClick={() => {
-                  setTab('email');
-                  setError(null);
-                }}
-                className="min-h-[44px] flex-1 rounded-lg border px-4 py-2 text-base font-semibold"
-                style={{
-                  backgroundColor: tab === 'email' ? colors.forest700 : colors.ivory50,
-                  borderColor: colors.forest700,
-                  color: tab === 'email' ? colors.ivory50 : colors.ink900,
-                }}
-              >
-                {t(lang, 'demoEmailTab')}
-              </button>
-            </div>
-
             {error && (
               <p
                 role="alert"
@@ -232,15 +222,60 @@ export default function LoginPage() {
               type="button"
               disabled={busy}
               onClick={() => void handleGoogleSignIn()}
-              className="min-h-[48px] w-full rounded-lg border px-4 py-3 text-base font-semibold disabled:opacity-60"
-              style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600, color: colors.ink900 }}
+              className="min-h-[48px] w-full inline-flex items-center justify-center gap-3 rounded-lg border-2 px-4 py-3 text-base font-semibold disabled:opacity-60"
+              style={{
+                backgroundColor: colors.ivory50,
+                borderColor: colors.forest700,
+                color: colors.ink900,
+              }}
             >
-              {t(lang, 'continueWithGoogle')}
+              <GoogleMark />
+              <span>{t(lang, 'continueWithGoogle')}</span>
             </button>
+
             <div className="flex items-center gap-3 text-sm" style={{ color: colors.sage600 }}>
               <span className="h-px flex-1" style={{ backgroundColor: colors.sage200 }} />
               <span>{lang === 'gu' ? 'અથવા' : lang === 'hi' ? 'या' : 'or'}</span>
               <span className="h-px flex-1" style={{ backgroundColor: colors.sage200 }} />
+            </div>
+
+            <div className="flex gap-2" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'otp'}
+                onClick={() => {
+                  setTab('otp');
+                  setError(null);
+                }}
+                className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-base font-semibold"
+                style={{
+                  backgroundColor: tab === 'otp' ? colors.forest700 : colors.ivory50,
+                  borderColor: colors.forest700,
+                  color: tab === 'otp' ? colors.ivory50 : colors.ink900,
+                }}
+              >
+                <Phone className="w-4 h-4" aria-hidden="true" />
+                <span>{t(lang, 'phoneOtpTab')}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'email'}
+                onClick={() => {
+                  setTab('email');
+                  setError(null);
+                }}
+                className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-base font-semibold"
+                style={{
+                  backgroundColor: tab === 'email' ? colors.forest700 : colors.ivory50,
+                  borderColor: colors.forest700,
+                  color: tab === 'email' ? colors.ivory50 : colors.ink900,
+                }}
+              >
+                <Mail className="w-4 h-4" aria-hidden="true" />
+                <span>{t(lang, 'demoEmailTab')}</span>
+              </button>
             </div>
 
             {tab === 'otp' ? (
@@ -257,7 +292,7 @@ export default function LoginPage() {
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder={t(lang, 'phonePlaceholder')}
-                      className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                      className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
                       style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                     />
                   </div>
@@ -272,7 +307,11 @@ export default function LoginPage() {
                 </form>
 
                 {otpSent && (
-                  <form onSubmit={handleVerifyOtp} className="space-y-4 border-t pt-4" style={{ borderColor: colors.sage200 }}>
+                  <form
+                    onSubmit={handleVerifyOtp}
+                    className="space-y-4 border-t pt-4"
+                    style={{ borderColor: colors.sage200 }}
+                  >
                     <div>
                       <label htmlFor="otp-input" className="block text-base font-medium">
                         {t(lang, 'otpLabel')}
@@ -285,7 +324,7 @@ export default function LoginPage() {
                         value={otp}
                         onChange={(e) => setOtp(e.target.value)}
                         placeholder="123456"
-                        className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                        className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
                         style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                       />
                     </div>
@@ -380,17 +419,17 @@ export default function LoginPage() {
                 <button
                   type="submit"
                   disabled={busy}
-                  className="min-h-[48px] w-full rounded-lg px-4 py-3 text-base font-semibold disabled:opacity-60"
+                  className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-3 text-base font-semibold disabled:opacity-60"
                   style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
                 >
-                  {t(lang, 'signInWithEmail')}
+                  <KeyRound className="w-4 h-4" aria-hidden="true" />
+                  <span>{t(lang, 'signInWithEmail')}</span>
                 </button>
               </form>
             )}
           </section>
         )}
       </div>
-    </main>
+    </div>
   );
 }
-

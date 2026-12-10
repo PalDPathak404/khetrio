@@ -1,7 +1,18 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import Link from 'next/link';
+import {
+  Calendar,
+  Camera,
+  CheckCircle2,
+  IndianRupee,
+  PauseCircle,
+  PlayCircle,
+  PlusCircle,
+  RefreshCw,
+  Tractor,
+} from 'lucide-react';
 import {
   GUJARAT_LOCATION_PRESETS,
   equipmentCreateSchema,
@@ -10,16 +21,20 @@ import {
   summarizeOwnerEarnings,
   t,
   type BlockReason,
+  type BookingStatus,
   type Equipment,
   type EquipmentCategory,
   type EquipmentCondition,
   type PreferredLanguage,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
-import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import { createClient } from '@/lib/supabase/client';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
+
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 function readCookieLang(): PreferredLanguage {
   if (typeof document === 'undefined') return 'gu';
@@ -35,11 +50,23 @@ export default function OwnerEquipmentPage() {
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
   const [items, setItems] = useState<Equipment[]>([]);
-  const [ownerBookings, setOwnerBookings] = useState<Array<{ id: string; status: import('@khetrio/shared').BookingStatus; all_in_price_paise: number; time_range: string; completed_at: string | null; equipment_id: string }>>([]);
-  const [availabilityBlocks, setAvailabilityBlocks] = useState<Array<{ id: string; equipment_id: string; time_range: string; reason: BlockReason }>>([]);
+  const [ownerBookings, setOwnerBookings] = useState<
+    Array<{
+      id: string;
+      status: BookingStatus;
+      all_in_price_paise: number;
+      time_range: string;
+      completed_at: string | null;
+      equipment_id: string;
+    }>
+  >([]);
+  const [availabilityBlocks, setAvailabilityBlocks] = useState<
+    Array<{ id: string; equipment_id: string; time_range: string; reason: BlockReason }>
+  >([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [uploadingId, setUploadingId] = useState<string | null>(null);
 
   // Add equipment form state
   const [category, setCategory] = useState<EquipmentCategory>('rotavator');
@@ -59,43 +86,64 @@ export default function OwnerEquipmentPage() {
   const [blockStart, setBlockStart] = useState('2026-12-20T06:00:00+05:30');
   const [blockEnd, setBlockEnd] = useState('2026-12-20T12:00:00+05:30');
 
-  const loadOwnerEquipment = useCallback(async (uid: string) => {
-    const supabase = createClient();
-    if (!supabase) return;
-    setError(null);
-    const [equipmentResult, bookingResult] = await Promise.all([
-      supabase.from('equipment').select('*').eq('owner_id', uid).order('created_at', { ascending: false }),
-      supabase.from('bookings').select('id,status,all_in_price_paise,time_range,completed_at,equipment_id').eq('owner_id', uid),
-    ]);
+  const loadOwnerEquipment = useCallback(
+    async (uid: string) => {
+      const supabase = createClient();
+      if (!supabase) return;
+      setError(null);
+      const [equipmentResult, bookingResult] = await Promise.all([
+        supabase
+          .from('equipment')
+          .select('*')
+          .eq('owner_id', uid)
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('bookings')
+          .select('id,status,all_in_price_paise,time_range,completed_at,equipment_id')
+          .eq('owner_id', uid),
+      ]);
 
-    if (equipmentResult.error) {
-      setError(equipmentResult.error.message);
-      return;
-    }
+      if (equipmentResult.error) {
+        setError(equipmentResult.error.message);
+        return;
+      }
 
-    const list = (equipmentResult.data as Equipment[]) ?? [];
-    setItems(list);
-    if (list.length > 0 && !blockEquipId) setBlockEquipId(list[0]!.id);
+      const list = (equipmentResult.data as Equipment[]) ?? [];
+      setItems(list);
+      if (list.length > 0 && !blockEquipId) setBlockEquipId(list[0]!.id);
 
-    if (bookingResult.error) setError(bookingResult.error.message);
-    else setOwnerBookings((bookingResult.data ?? []) as typeof ownerBookings);
+      if (bookingResult.error) setError(bookingResult.error.message);
+      else setOwnerBookings((bookingResult.data ?? []) as typeof ownerBookings);
 
-    // Availability blocks are fetched after the equipment list is known.
-    if (list.length > 0) {
-      const result = await supabase.from('availability_blocks').select('id,equipment_id,time_range,reason').in('equipment_id', list.map((item) => item.id));
-      if (result.error) setError(result.error.message);
-      else setAvailabilityBlocks((result.data ?? []) as typeof availabilityBlocks);
-    } else {
-      setAvailabilityBlocks([]);
-    }
-  }, [blockEquipId]);
+      if (list.length > 0) {
+        const result = await supabase
+          .from('availability_blocks')
+          .select('id,equipment_id,time_range,reason')
+          .in(
+            'equipment_id',
+            list.map((item) => item.id)
+          );
+        if (result.error) setError(result.error.message);
+        else setAvailabilityBlocks((result.data ?? []) as typeof availabilityBlocks);
+      } else {
+        setAvailabilityBlocks([]);
+      }
+    },
+    [blockEquipId]
+  );
 
   useEffect(() => {
     setLang(readCookieLang());
+    const onLangChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<PreferredLanguage>).detail;
+      if (detail) setLang(detail);
+    };
+    window.addEventListener(LANGUAGE_CHANGE_EVENT, onLangChange);
+
     const supabase = createClient();
     if (!supabase) {
       setLoading(false);
-      return;
+      return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLangChange);
     }
 
     (async () => {
@@ -108,6 +156,8 @@ export default function OwnerEquipmentPage() {
       }
       setLoading(false);
     })();
+
+    return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLangChange);
   }, [loadOwnerEquipment]);
 
   const handleCreateEquipment = async (e: FormEvent) => {
@@ -210,6 +260,58 @@ export default function OwnerEquipmentPage() {
     await loadOwnerEquipment(userId);
   };
 
+  const handlePhotoUpload = async (equipmentId: string, event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    setError(null);
+    setNotice(null);
+
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+      setError('Please upload a JPG, PNG, or WebP equipment photo.');
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setError('Photo must be 5 MB or smaller.');
+      return;
+    }
+
+    const supabase = createClient();
+    if (!supabase || !userId) {
+      setError(t(lang, 'supabaseNotConfiguredBody'));
+      return;
+    }
+
+    setUploadingId(equipmentId);
+    const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+    const storagePath = `${userId}/${equipmentId}/${Date.now()}.${ext}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from('equipment-photos')
+      .upload(storagePath, file, { contentType: file.type, upsert: false });
+
+    if (uploadError) {
+      setUploadingId(null);
+      setError(uploadError.message);
+      return;
+    }
+
+    const { error: metaError } = await supabase.from('equipment_images').insert({
+      equipment_id: equipmentId,
+      storage_path: storagePath,
+      is_primary: true,
+    });
+
+    setUploadingId(null);
+    if (metaError) {
+      setError(metaError.message);
+      return;
+    }
+
+    setNotice(t(lang, 'photoUploadedNotice'));
+  };
+
   const handleAddBlock = async (e: FormEvent) => {
     e.preventDefault();
     const supabase = createClient();
@@ -228,11 +330,12 @@ export default function OwnerEquipmentPage() {
       return;
     }
     setNotice('Unavailable window added.');
+    if (userId) await loadOwnerEquipment(userId);
   };
 
   return (
-    <main
-      className="min-h-screen px-4 py-8 sm:px-6"
+    <div
+      className="min-h-screen px-4 py-6 sm:px-6"
       style={{ backgroundColor: colors.ivory50, color: colors.ink900 }}
     >
       <div className="mx-auto max-w-4xl space-y-6">
@@ -246,7 +349,7 @@ export default function OwnerEquipmentPage() {
         >
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h1 className="text-2xl font-semibold sm:text-3xl">
+              <h1 className="text-2xl font-bold sm:text-3xl">
                 {t(lang, 'ownerEquipmentTitle')}
               </h1>
               <p className="mt-1 text-base" style={{ color: colors.sage200 }}>
@@ -254,15 +357,12 @@ export default function OwnerEquipmentPage() {
               </p>
             </div>
             <Link
-              href="/"
-              className="min-h-[44px] inline-flex items-center rounded-lg border px-4 py-2 text-base font-medium"
-              style={{ borderColor: colors.sage600, color: colors.ivory50 }}
+              href="/owner/bookings"
+              className="min-h-[44px] inline-flex items-center rounded-lg px-4 py-2 text-base font-semibold"
+              style={{ backgroundColor: colors.gold500, color: colors.ink900 }}
             >
-              {t(lang, 'backHome')}
+              {t(lang, 'ownerBookingsTitle')}
             </Link>
-          </div>
-          <div className="mt-4">
-            <LanguageSwitcher currentLang={lang} onChange={setLang} />
           </div>
         </header>
 
@@ -300,9 +400,21 @@ export default function OwnerEquipmentPage() {
         ) : (
           <>
             {error && (
-              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl p-4 text-base font-medium" style={{ backgroundColor: colors.statusDangerBg, color: colors.statusDanger }}>
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl p-4 text-base font-medium"
+                style={{ backgroundColor: colors.statusDangerBg, color: colors.statusDanger }}
+              >
                 <span>{error}</span>
-                <button type="button" onClick={() => userId && void loadOwnerEquipment(userId)} className="min-h-[48px] rounded-lg border px-4 py-2" style={{ borderColor: colors.statusDanger }}>{t(lang, 'retry')}</button>
+                <button
+                  type="button"
+                  onClick={() => userId && void loadOwnerEquipment(userId)}
+                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border px-4 py-2"
+                  style={{ borderColor: colors.statusDanger }}
+                >
+                  <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                  <span>{t(lang, 'retry')}</span>
+                </button>
               </div>
             )}
             {notice && (
@@ -315,90 +427,236 @@ export default function OwnerEquipmentPage() {
               </p>
             )}
 
+            {/* Earnings Summary */}
             <section aria-labelledby="owner-earnings-heading" className="space-y-4">
-              <h2 id="owner-earnings-heading" className="text-xl font-semibold">{t(lang, 'earningsTitle')}</h2>
+              <h2
+                id="owner-earnings-heading"
+                className="inline-flex items-center gap-2 text-xl font-bold"
+              >
+                <IndianRupee className="w-5 h-5" style={{ color: colors.forest700 }} aria-hidden="true" />
+                <span>{t(lang, 'earningsTitle')}</span>
+              </h2>
               {(() => {
                 const summary = summarizeOwnerEarnings(items, ownerBookings);
                 const stats = [
                   [t(lang, 'completedEarnings'), formatPaiseToInr(summary.completedEarningsPaise)],
-                  [t(lang, 'confirmedUpcomingValue'), formatPaiseToInr(summary.confirmedUpcomingValuePaise)],
+                  [
+                    t(lang, 'confirmedUpcomingValue'),
+                    formatPaiseToInr(summary.confirmedUpcomingValuePaise),
+                  ],
                   [t(lang, 'completedJobs'), String(summary.completedJobs)],
                   [t(lang, 'activeFleet'), String(summary.activeFleetCount)],
                 ];
-                return <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">{stats.map(([label, value]) => <article key={label} className="rounded-xl border p-4" style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}><p className="text-sm font-medium" style={{ color: colors.sage600 }}>{label}</p><p className="mt-1 text-2xl font-semibold">{value}</p></article>)}</div>;
+                return (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 tabular-nums">
+                    {stats.map(([label, value]) => (
+                      <article
+                        key={label}
+                        className="rounded-xl border p-4"
+                        style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+                      >
+                        <p className="text-sm font-medium" style={{ color: colors.sage600 }}>
+                          {label}
+                        </p>
+                        <p className="mt-1 text-2xl font-bold">{value}</p>
+                      </article>
+                    ))}
+                  </div>
+                );
               })()}
             </section>
 
+            {/* 7-Day Availability Timeline */}
             <section className="space-y-4" aria-labelledby="availability-timeline-heading">
-              <h2 id="availability-timeline-heading" className="text-xl font-semibold">{t(lang, 'availabilityTimeline')} · {t(lang, 'nextSevenDays')}</h2>
-              {items.length === 0 ? <p className="rounded-xl border p-5" style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}>{t(lang, 'noOwnerEquipment')}</p> : null}
+              <h2
+                id="availability-timeline-heading"
+                className="inline-flex items-center gap-2 text-xl font-bold"
+              >
+                <Calendar className="w-5 h-5" style={{ color: colors.forest700 }} aria-hidden="true" />
+                <span>
+                  {t(lang, 'availabilityTimeline')} · {t(lang, 'nextSevenDays')}
+                </span>
+              </h2>
+              {items.length === 0 ? (
+                <p
+                  className="rounded-xl border p-5"
+                  style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+                >
+                  {t(lang, 'noOwnerEquipment')}
+                </p>
+              ) : null}
               {items.map((item) => {
                 const days = Array.from({ length: 7 }, (_, offset) => {
-                  const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() + offset);
-                  const end = new Date(start); end.setDate(end.getDate() + 1);
-                  const slots: Array<{ key: string; label: string; kind: 'booked' | 'blocked' }> = [];
+                  const start = new Date();
+                  start.setHours(0, 0, 0, 0);
+                  start.setDate(start.getDate() + offset);
+                  const end = new Date(start);
+                  end.setDate(end.getDate() + 1);
+                  const slots: Array<{ key: string; label: string; kind: 'booked' | 'blocked' }> =
+                    [];
                   for (const booking of ownerBookings) {
-                    if (booking.equipment_id !== item.id || !['accepted', 'in_progress'].includes(booking.status)) continue;
+                    if (
+                      booking.equipment_id !== item.id ||
+                      !['accepted', 'in_progress'].includes(booking.status)
+                    )
+                      continue;
                     const bounds = rangeBounds(booking.time_range);
-                    if (bounds && bounds.start < end && bounds.end > start) slots.push({ key: booking.id, label: `${t(lang, 'bookedSlot')} · ${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.start)}–${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.end)}`, kind: 'booked' });
+                    if (bounds && bounds.start < end && bounds.end > start) {
+                      slots.push({
+                        key: booking.id,
+                        label: `${t(lang, 'bookedSlot')} · ${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.start)}–${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.end)}`,
+                        kind: 'booked',
+                      });
+                    }
                   }
                   for (const block of availabilityBlocks) {
                     if (block.equipment_id !== item.id) continue;
                     const bounds = rangeBounds(block.time_range);
-                    if (bounds && bounds.start < end && bounds.end > start) slots.push({ key: block.id, label: `${block.reason === 'maintenance' ? t(lang, 'blockedMaintenance') : t(lang, 'blockedPersonalUse')} · ${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.start)}–${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.end)}`, kind: 'blocked' });
+                    if (bounds && bounds.start < end && bounds.end > start) {
+                      slots.push({
+                        key: block.id,
+                        label: `${block.reason === 'maintenance' ? t(lang, 'blockedMaintenance') : t(lang, 'blockedPersonalUse')} · ${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.start)}–${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.end)}`,
+                        kind: 'blocked',
+                      });
+                    }
                   }
                   return { start, slots };
                 });
-                return <article key={item.id} className="rounded-xl border p-5" style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}><h3 className="font-semibold">{item.title}</h3><div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">{days.map(({ start, slots }) => <div key={start.toISOString()} className="min-h-24 rounded-lg border p-3" style={{ backgroundColor: colors.ivory50, borderColor: colors.sage200 }}><p className="font-semibold">{new Intl.DateTimeFormat(lang === 'gu' ? 'gu-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' }).format(start)}</p>{slots.length ? slots.map((slot) => <p key={slot.key} className="mt-2 rounded border-l-4 px-2 py-1 text-sm" style={{ borderColor: slot.kind === 'booked' ? colors.forest700 : colors.gold500, backgroundColor: slot.kind === 'booked' ? colors.sage200 : colors.gold100 }}>{slot.label}</p>) : <p className="mt-2 text-sm" style={{ color: colors.statusSuccess }}>{t(lang, 'openWindow')}</p>}</div>)}</div></article>;
+                return (
+                  <article
+                    key={item.id}
+                    className="rounded-xl border p-5"
+                    style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+                  >
+                    <h3 className="font-bold text-lg">{item.title}</h3>
+                    <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 tabular-nums">
+                      {days.map(({ start, slots }) => (
+                        <div
+                          key={start.toISOString()}
+                          className="min-h-24 rounded-lg border p-3"
+                          style={{ backgroundColor: colors.ivory50, borderColor: colors.sage200 }}
+                        >
+                          <p className="font-semibold">
+                            {new Intl.DateTimeFormat(
+                              lang === 'gu' ? 'gu-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN',
+                              {
+                                timeZone: 'Asia/Kolkata',
+                                weekday: 'short',
+                                day: 'numeric',
+                                month: 'short',
+                              }
+                            ).format(start)}
+                          </p>
+                          {slots.length ? (
+                            slots.map((slot) => (
+                              <p
+                                key={slot.key}
+                                className="mt-2 rounded border-l-4 px-2 py-1 text-sm"
+                                style={{
+                                  borderColor:
+                                    slot.kind === 'booked' ? colors.forest700 : colors.gold500,
+                                  backgroundColor:
+                                    slot.kind === 'booked' ? colors.sage200 : colors.gold100,
+                                }}
+                              >
+                                {slot.label}
+                              </p>
+                            ))
+                          ) : (
+                            <p className="mt-2 text-sm" style={{ color: colors.statusSuccess }}>
+                              {t(lang, 'openWindow')}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </article>
+                );
               })}
             </section>
 
+            {/* Fleet Management & Equipment Photo Upload */}
             <section className="space-y-4">
               {items.map((item) => (
                 <article
                   key={item.id}
-                  className="rounded-xl border p-5 flex flex-wrap items-center justify-between gap-4"
+                  className="rounded-xl border p-5 space-y-4"
                   style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
                 >
-                  <div>
-                    <h2 className="text-lg font-semibold">{item.title}</h2>
-                    <p className="text-base" style={{ color: colors.sage600 }}>
-                      {item.brand_model} · {formatPaiseToInr(item.hourly_rate_paise)}
-                      {t(lang, 'perHour')} · {item.is_active ? 'Active' : 'Paused'}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-3">
-                    <button
-                      type="button"
-                      onClick={() => handleConfirmPulse(item.id)}
-                      className="min-h-[44px] rounded-lg px-4 py-2 text-base font-semibold"
-                      style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
-                    >
-                      {t(lang, 'confirmAvailableNow')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleActive(item)}
-                      className="min-h-[44px] rounded-lg border px-4 py-2 text-base font-medium"
-                      style={{
-                        backgroundColor: colors.ivory50,
-                        borderColor: colors.sage600,
-                        color: colors.ink900,
-                      }}
-                    >
-                      {item.is_active ? 'Pause Listing' : 'Activate'}
-                    </button>
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <h2 className="inline-flex items-center gap-2 text-lg font-bold">
+                        <Tractor className="w-5 h-5" style={{ color: colors.forest700 }} aria-hidden="true" />
+                        <span>{item.title}</span>
+                      </h2>
+                      <p className="text-base tabular-nums" style={{ color: colors.sage600 }}>
+                        {item.brand_model} · {formatPaiseToInr(item.hourly_rate_paise)}
+                        {t(lang, 'perHour')} · {item.is_active ? 'Active' : 'Paused'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleConfirmPulse(item.id)}
+                        className="min-h-[44px] inline-flex items-center gap-2 rounded-lg px-4 py-2 text-base font-semibold"
+                        style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                      >
+                        <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                        <span>{t(lang, 'confirmAvailableNow')}</span>
+                      </button>
+                      <label
+                        className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-base font-medium cursor-pointer"
+                        style={{
+                          backgroundColor: colors.ivory50,
+                          borderColor: colors.gold500,
+                          color: colors.ink900,
+                        }}
+                      >
+                        <Camera className="w-4 h-4" aria-hidden="true" />
+                        <span>
+                          {uploadingId === item.id ? 'Uploading…' : t(lang, 'uploadPhotoBtn')}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          disabled={uploadingId === item.id}
+                          onChange={(ev) => void handlePhotoUpload(item.id, ev)}
+                          className="sr-only"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleActive(item)}
+                        className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-base font-medium"
+                        style={{
+                          backgroundColor: colors.ivory50,
+                          borderColor: colors.sage600,
+                          color: colors.ink900,
+                        }}
+                      >
+                        {item.is_active ? (
+                          <PauseCircle className="w-4 h-4" aria-hidden="true" />
+                        ) : (
+                          <PlayCircle className="w-4 h-4" aria-hidden="true" />
+                        )}
+                        <span>{item.is_active ? 'Pause Listing' : 'Activate'}</span>
+                      </button>
+                    </div>
                   </div>
                 </article>
               ))}
             </section>
 
+            {/* Add Equipment Form */}
             <form
               onSubmit={handleCreateEquipment}
               className="rounded-xl border p-6 space-y-4"
               style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
             >
-              <h2 className="text-xl font-semibold">{t(lang, 'addEquipment')}</h2>
+              <h2 className="inline-flex items-center gap-2 text-xl font-bold">
+                <PlusCircle className="w-5 h-5" style={{ color: colors.forest700 }} aria-hidden="true" />
+                <span>{t(lang, 'addEquipment')}</span>
+              </h2>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label htmlFor="eq-cat" className="block text-sm font-semibold">
@@ -482,7 +740,7 @@ export default function OwnerEquipmentPage() {
                     type="number"
                     value={horsepower}
                     onChange={(e) => setHorsepower(e.target.value)}
-                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
                     style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                   />
                 </div>
@@ -514,7 +772,7 @@ export default function OwnerEquipmentPage() {
                     required
                     value={hourlyRateInr}
                     onChange={(e) => setHourlyRateInr(e.target.value)}
-                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
                     style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                   />
                 </div>
@@ -528,7 +786,7 @@ export default function OwnerEquipmentPage() {
                     type="number"
                     value={deliveryFeeInr}
                     onChange={(e) => setDeliveryFeeInr(e.target.value)}
-                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                    className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
                     style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                   />
                 </div>
@@ -563,13 +821,14 @@ export default function OwnerEquipmentPage() {
               </button>
             </form>
 
+            {/* Availability Block Form */}
             {items.length > 0 && (
               <form
                 onSubmit={handleAddBlock}
                 className="rounded-xl border p-6 space-y-4"
                 style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
               >
-                <h2 className="text-xl font-semibold">{t(lang, 'addBlock')}</h2>
+                <h2 className="text-xl font-bold">{t(lang, 'addBlock')}</h2>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <label htmlFor="blk-eq" className="block text-sm font-semibold">
@@ -614,7 +873,7 @@ export default function OwnerEquipmentPage() {
                       id="blk-start"
                       value={blockStart}
                       onChange={(e) => setBlockStart(e.target.value)}
-                      className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                      className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
                       style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                     />
                   </div>
@@ -626,7 +885,7 @@ export default function OwnerEquipmentPage() {
                       id="blk-end"
                       value={blockEnd}
                       onChange={(e) => setBlockEnd(e.target.value)}
-                      className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
+                      className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
                       style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                     />
                   </div>
@@ -643,7 +902,6 @@ export default function OwnerEquipmentPage() {
           </>
         )}
       </div>
-    </main>
+    </div>
   );
 }
-

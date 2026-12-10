@@ -1,5 +1,8 @@
 import type { Metadata } from 'next';
+import { cookies } from 'next/headers';
 import { KHETRIO_APP_META } from '@khetrio/shared';
+import { AppShell } from '@/components/AppShell';
+import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -7,15 +10,19 @@ export const metadata: Metadata = {
   description: 'Village-level farm operations and agricultural machinery coordination network.',
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const cookieStore = await cookies();
+  const initialLang = normalizeLanguage(cookieStore.get(LANGUAGE_COOKIE_NAME)?.value);
+
   return (
-    <html lang="en">
-      <body className="antialiased">{children}</body>
+    <html lang={initialLang}>
+      <body className="antialiased">
+        <AppShell initialLang={initialLang}>{children}</AppShell>
+      </body>
     </html>
   );
 }
-

@@ -3,14 +3,27 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
+  Bookmark,
+  BookmarkCheck,
+  List,
+  MapPin,
+  Radar,
+  ShieldCheck,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react';
+import {
+  DEMO_BOOKINGS,
   DEMO_EQUIPMENT_CATALOG,
   FARMWORK_OPERATIONS,
   GUJARAT_LOCATION_PRESETS,
-  calculateHaversineKm,
   buildIndiaTimeRange,
+  calculateHaversineKm,
+  computeFairRateComparison,
+  computeOwnerReliability,
   formatPaiseToInr,
-  getIndiaDateInputValue,
   getAvailabilityPulseStatus,
+  getIndiaDateInputValue,
   getLowestRatePaise,
   t,
   type EquipmentCategory,
@@ -20,13 +33,16 @@ import {
   type TranslationKey,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
-import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
+import { VillageRadarMap } from '@/components/VillageRadarMap';
 import { VoiceDiscoveryBar } from '@/components/VoiceDiscoveryBar';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
+import { fetchSavedEquipmentIds, toggleSavedEquipmentId } from '@/lib/saved-equipment';
 import { createClient } from '@/lib/supabase/client';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
 
-type SortMode = 'nearest' | 'lowest_rate';
+type SortMode = 'nearest' | 'lowest_rate' | 'reliability';
+type ViewMode = 'list' | 'radar';
 
 const RADIUS_OPTIONS = [10, 15, 25, 50] as const;
 const CATEGORY_OPTIONS: readonly EquipmentCategory[] = [
@@ -69,9 +85,12 @@ function getCategoryLabel(lang: PreferredLanguage, category: EquipmentCategory):
 
 function getConditionLabel(lang: PreferredLanguage, condition: EquipmentListingItem['condition']): string {
   switch (condition) {
-    case 'excellent': return t(lang, 'conditionExcellent');
-    case 'good': return t(lang, 'conditionGood');
-    case 'fair': return t(lang, 'conditionFair');
+    case 'excellent':
+      return t(lang, 'conditionExcellent');
+    case 'good':
+      return t(lang, 'conditionGood');
+    case 'fair':
+      return t(lang, 'conditionFair');
   }
 }
 
@@ -105,28 +124,41 @@ export default function ExplorePage() {
   const [operation, setOperation] = useState<FarmWorkOperation | 'all'>('all');
   const [category, setCategory] = useState<EquipmentCategory | 'all'>('all');
   const [sortMode, setSortMode] = useState<SortMode>('nearest');
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [items, setItems] = useState<EquipmentListingItem[]>([]);
+  const [savedIds, setSavedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [usingDemoData, setUsingDemoData] = useState(!configured);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setLang(readCookieLang());
+    const onLang = (e: Event) => {
+      const detail = (e as CustomEvent<PreferredLanguage>).detail;
+      if (detail) setLang(detail);
+    };
+    window.addEventListener(LANGUAGE_CHANGE_EVENT, onLang);
+    void fetchSavedEquipmentIds().then(({ ids }) => setSavedIds(ids));
+    return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLang);
   }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const requestedPreset = params.get('preset');
-    const requestedOperation = params.get('operation');
-    if (requestedPreset && GUJARAT_LOCATION_PRESETS.some((preset) => preset.id === requestedPreset)) setPresetId(requestedPreset);
-    if (requestedOperation && FARMWORK_OPERATIONS.some((item) => item.id === requestedOperation)) setOperation(requestedOperation as FarmWorkOperation);
+    const requestedWork = params.get('work') ?? params.get('operation');
+    if (requestedPreset && GUJARAT_LOCATION_PRESETS.some((preset) => preset.id === requestedPreset)) {
+      setPresetId(requestedPreset);
+    }
+    if (requestedWork && FARMWORK_OPERATIONS.some((item) => item.id === requestedWork)) {
+      setOperation(requestedWork as FarmWorkOperation);
+    }
   }, []);
 
   const selectedPreset = useMemo(
-    () =>
-      GUJARAT_LOCATION_PRESETS.find((p) => p.id === presetId) ?? GUJARAT_LOCATION_PRESETS[0]!,
+    () => GUJARAT_LOCATION_PRESETS.find((p) => p.id === presetId) ?? GUJARAT_LOCATION_PRESETS[0]!,
     [presetId]
   );
+
   const requestedTimeRange = useMemo(
     () => buildIndiaTimeRange(dateStr, startTime, endTime),
     [dateStr, startTime, endTime]
@@ -138,13 +170,15 @@ export default function ExplorePage() {
     if (!requestedTimeRange) {
       setItems([]);
       setLoading(false);
-      return () => { active = false; };
+      return () => {
+        active = false;
+      };
     }
 
     const loadFallback = () => {
       const computed = DEMO_EQUIPMENT_CATALOG.map((item) => ({
         ...item,
-        is_available_for_window: null,
+        is_available_for_window: true,
         distance_km:
           item.lat !== undefined && item.lng !== undefined
             ? Number(
@@ -203,10 +237,19 @@ export default function ExplorePage() {
     };
   }, [selectedPreset, radiusKm, category, requestedTimeRange]);
 
+  const ownerReliabilityMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof computeOwnerReliability>>();
+    for (const item of items) {
+      if (!map.has(item.owner_id)) {
+        map.set(item.owner_id, computeOwnerReliability(item.owner_id, DEMO_BOOKINGS));
+      }
+    }
+    return map;
+  }, [items]);
+
   const filteredItems = useMemo(() => {
     const opDef =
       operation === 'all' ? null : FARMWORK_OPERATIONS.find((o) => o.id === operation) ?? null;
-
     const list = items.filter((item) => {
       if (category !== 'all' && item.category !== category) return false;
       if (opDef && !opDef.categories.includes(item.category)) return false;
@@ -221,374 +264,437 @@ export default function ExplorePage() {
       if (sortMode === 'lowest_rate') {
         return getLowestRatePaise(a) - getLowestRatePaise(b);
       }
+      if (sortMode === 'reliability') {
+        const relA = ownerReliabilityMap.get(a.owner_id)?.completedJobs ?? 0;
+        const relB = ownerReliabilityMap.get(b.owner_id)?.completedJobs ?? 0;
+        if (relB !== relA) return relB - relA;
+      }
       return a.distance_km - b.distance_km;
     });
-  }, [items, operation, category, sortMode]);
+  }, [items, operation, category, sortMode, ownerReliabilityMap]);
+
+  const handleToggleSave = async (equipmentId: string) => {
+    const currentlySaved = savedIds.includes(equipmentId);
+    const { saved } = await toggleSavedEquipmentId(equipmentId, currentlySaved);
+    setSavedIds((prev) =>
+      saved ? Array.from(new Set([equipmentId, ...prev])) : prev.filter((id) => id !== equipmentId)
+    );
+  };
 
   return (
-    <main
-      className="min-h-screen px-4 py-8 sm:px-6"
-      style={{ backgroundColor: colors.ivory50, color: colors.ink900 }}
-    >
-      <div className="mx-auto max-w-6xl space-y-6">
-        <header
-          className="rounded-xl border p-6"
+    <main className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6 space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b pb-4" style={{ borderColor: colors.sage200 }}>
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-semibold" style={{ color: colors.forest900 }}>
+            {t(lang, 'exploreTitle')}
+          </h1>
+          <p className="mt-1 text-base" style={{ color: colors.sage600 }}>
+            {t(lang, 'exploreSubtitle')}
+          </p>
+        </div>
+
+        <div className="inline-flex rounded-lg border p-1 gap-1" style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}>
+          <button
+            type="button"
+            onClick={() => setViewMode('list')}
+            aria-pressed={viewMode === 'list'}
+            className="min-h-[44px] inline-flex items-center gap-2 rounded-md px-3.5 text-sm font-semibold"
+            style={{
+              backgroundColor: viewMode === 'list' ? colors.forest700 : 'transparent',
+              color: viewMode === 'list' ? colors.ivory50 : colors.ink900,
+            }}
+          >
+            <List className="w-4 h-4" aria-hidden="true" />
+            <span>{t(lang, 'viewList')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('radar')}
+            aria-pressed={viewMode === 'radar'}
+            className="min-h-[44px] inline-flex items-center gap-2 rounded-md px-3.5 text-sm font-semibold"
+            style={{
+              backgroundColor: viewMode === 'radar' ? colors.forest700 : 'transparent',
+              color: viewMode === 'radar' ? colors.ivory50 : colors.ink900,
+            }}
+          >
+            <Radar className="w-4 h-4" aria-hidden="true" />
+            <span>{t(lang, 'viewRadarMap')}</span>
+          </button>
+        </div>
+      </div>
+
+      {usingDemoData && (
+        <div
+          role="status"
+          className="rounded-xl border p-4 text-sm font-semibold"
           style={{
-            backgroundColor: colors.forest900,
-            borderColor: colors.forest700,
-            color: colors.ivory50,
+            backgroundColor: colors.statusWarningBg,
+            borderColor: colors.gold500,
+            color: colors.statusWarning,
           }}
         >
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-semibold sm:text-3xl">{t(lang, 'exploreTitle')}</h1>
-              <p className="mt-1 text-base" style={{ color: colors.sage200 }}>
-                {t(lang, 'exploreSubtitle')}
-              </p>
-            </div>
-            <Link
-              href="/"
-              className="min-h-[44px] inline-flex items-center rounded-lg border px-4 py-2 text-base font-medium"
-              style={{ borderColor: colors.sage600, color: colors.ivory50 }}
+          {t(lang, 'demoDataBanner')}
+        </div>
+      )}
+
+      {error && (
+        <p
+          role="alert"
+          className="rounded-xl p-4 text-base font-medium"
+          style={{ backgroundColor: colors.statusDangerBg, color: colors.statusDanger }}
+        >
+          {error}
+        </p>
+      )}
+
+      <VoiceDiscoveryBar
+        lang={lang}
+        onApply={({ operation: op, category: cat, locationPresetId }) => {
+          if (op) setOperation(op);
+          if (cat) setCategory(cat);
+          if (locationPresetId) setPresetId(locationPresetId);
+        }}
+      />
+
+      {/* Filter Bar */}
+      <section
+        className="rounded-xl border p-5 space-y-4"
+        style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+      >
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <label className="block space-y-1">
+            <span className="text-sm font-semibold">{t(lang, 'locationPresetLabel')}</span>
+            <select
+              value={presetId}
+              onChange={(e) => setPresetId(e.target.value)}
+              className="min-h-[44px] w-full rounded-lg border px-3 text-base"
+              style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
             >
-              {t(lang, 'backHome')}
-            </Link>
-          </div>
-          <div className="mt-4">
-            <LanguageSwitcher currentLang={lang} onChange={setLang} />
-          </div>
-        </header>
+              {GUJARAT_LOCATION_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.village} ({preset.taluka})
+                </option>
+              ))}
+            </select>
+          </label>
 
-        {usingDemoData && (
-          <div
-            role="status"
-            className="rounded-xl border p-4 text-base font-medium"
+          <label className="block space-y-1">
+            <span className="text-sm font-semibold">{t(lang, 'radiusLabel')}</span>
+            <select
+              value={radiusKm}
+              onChange={(e) => setRadiusKm(Number(e.target.value))}
+              className="min-h-[44px] w-full rounded-lg border px-3 text-base tabular-nums"
+              style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+            >
+              {RADIUS_OPTIONS.map((km) => (
+                <option key={km} value={km}>
+                  {km} km
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-sm font-semibold">{t(lang, 'equipmentCategory')}</span>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value as EquipmentCategory | 'all')}
+              className="min-h-[44px] w-full rounded-lg border px-3 text-base"
+              style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+            >
+              <option value="all">{t(lang, 'allOperations')}</option>
+              {CATEGORY_OPTIONS.map((item) => (
+                <option key={item} value={item}>
+                  {getCategoryLabel(lang, item)}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-sm font-semibold">{t(lang, 'sortLabel')}</span>
+            <select
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as SortMode)}
+              className="min-h-[44px] w-full rounded-lg border px-3 text-base"
+              style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+            >
+              <option value="nearest">{t(lang, 'sortNearest')}</option>
+              <option value="lowest_rate">{t(lang, 'sortLowestRate')}</option>
+              <option value="reliability">{t(lang, 'sortHighestReliability')}</option>
+            </select>
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-sm font-semibold">{t(lang, 'searchWindowLabel')}</span>
+            <input
+              type="date"
+              value={dateStr}
+              onChange={(e) => setDateStr(e.target.value)}
+              className="min-h-[44px] w-full rounded-lg border px-3 text-base tabular-nums"
+              style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setOperation('all')}
+            aria-pressed={operation === 'all'}
+            className="min-h-[44px] rounded-lg border px-3.5 text-sm font-semibold"
             style={{
-              backgroundColor: colors.statusWarningBg,
-              borderColor: colors.gold500,
-              color: colors.statusWarning,
+              backgroundColor: operation === 'all' ? colors.forest700 : colors.ivory50,
+              borderColor: operation === 'all' ? colors.forest700 : colors.sage600,
+              color: operation === 'all' ? colors.ivory50 : colors.ink900,
             }}
           >
-            {t(lang, 'demoDataBanner')}
-          </div>
-        )}
-
-        {error && (
-          <div
-            role="alert"
-            className="rounded-xl border p-4 text-base font-medium"
-            style={{
-              backgroundColor: colors.statusDangerBg,
-              borderColor: colors.statusDanger,
-              color: colors.statusDanger,
-            }}
-          >
-            {error}
-          </div>
-        )}
-
-        <VoiceDiscoveryBar
-          lang={lang}
-          onApply={(parsed) => {
-            if (parsed.operation) setOperation(parsed.operation);
-            if (parsed.category) setCategory(parsed.category);
-            if (parsed.locationPresetId) setPresetId(parsed.locationPresetId);
-          }}
-        />
-
-        <section
-          className="rounded-xl border p-5 space-y-5"
-          style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
-        >
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <label htmlFor="search-date" className="block text-sm font-semibold">{t(lang, 'searchWindowLabel')}</label>
-              <input id="search-date" type="date" min={getIndiaDateInputValue()} value={dateStr} onChange={(event) => setDateStr(event.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base" style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }} />
-            </div>
-            <div>
-              <label htmlFor="search-start" className="block text-sm font-semibold">{t(lang, 'searchStartTime')}</label>
-              <input id="search-start" type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base" style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }} />
-            </div>
-            <div>
-              <label htmlFor="search-end" className="block text-sm font-semibold">{t(lang, 'searchEndTime')}</label>
-              <input id="search-end" type="time" value={endTime} onChange={(event) => setEndTime(event.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base" style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }} />
-            </div>
-            <div>
-              <label htmlFor="preset-select" className="block text-sm font-semibold">
-                {t(lang, 'locationPresetLabel')}
-              </label>
-              <select
-                id="preset-select"
-                value={presetId}
-                onChange={(e) => setPresetId(e.target.value)}
-                className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
-                style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
-              >
-                {GUJARAT_LOCATION_PRESETS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.village} ({p.taluka}, {p.district})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="radius-select" className="block text-sm font-semibold">
-                {t(lang, 'radiusLabel')}
-              </label>
-              <select
-                id="radius-select"
-                value={radiusKm}
-                onChange={(e) => setRadiusKm(Number(e.target.value))}
-                className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
-                style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
-              >
-                {RADIUS_OPTIONS.map((km) => (
-                  <option key={km} value={km}>
-                    {km} km
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="category-select" className="block text-sm font-semibold">
-                {t(lang, 'equipmentCategory')}
-              </label>
-              <select
-                id="category-select"
-                value={category}
-                onChange={(e) => setCategory(e.target.value as EquipmentCategory | 'all')}
-                className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
-                style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
-              >
-                <option value="all">{t(lang, 'allOperations')}</option>
-                {CATEGORY_OPTIONS.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {getCategoryLabel(lang, cat)}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="sort-select" className="block text-sm font-semibold">
-                {t(lang, 'sortLabel')}
-              </label>
-              <select
-                id="sort-select"
-                value={sortMode}
-                onChange={(e) => setSortMode(e.target.value as SortMode)}
-                className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base"
-                style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
-              >
-                <option value="nearest">{t(lang, 'sortNearest')}</option>
-                <option value="lowest_rate">{t(lang, 'sortLowestRate')}</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <p className="text-sm font-semibold" style={{ color: colors.sage600 }}>
-              {t(lang, 'filterByTask')}
-            </p>
-            <div className="mt-2 flex flex-wrap gap-2">
+            {t(lang, 'allOperations')}
+          </button>
+          {FARMWORK_OPERATIONS.map((op) => {
+            const active = operation === op.id;
+            return (
               <button
+                key={op.id}
                 type="button"
-                onClick={() => setOperation('all')}
-                className="min-h-[44px] rounded-lg border px-3 py-2 text-sm font-semibold"
+                onClick={() => setOperation(op.id)}
+                aria-pressed={active}
+                className="min-h-[44px] rounded-lg border px-3.5 text-sm font-semibold"
                 style={{
-                  backgroundColor: operation === 'all' ? colors.forest700 : colors.ivory50,
-                  borderColor: colors.forest700,
-                  color: operation === 'all' ? colors.ivory50 : colors.ink900,
+                  backgroundColor: active ? colors.forest700 : colors.ivory50,
+                  borderColor: active ? colors.forest700 : colors.sage600,
+                  color: active ? colors.ivory50 : colors.ink900,
                 }}
               >
-                {t(lang, 'allOperations')}
+                {getOperationLabel(lang, op.id)}
               </button>
-              {FARMWORK_OPERATIONS.map((op) => {
-                const active = operation === op.id;
-                return (
-                  <button
-                    key={op.id}
-                    type="button"
-                    onClick={() => setOperation(op.id)}
-                    className="min-h-[44px] rounded-lg border px-3 py-2 text-sm font-semibold"
-                    style={{
-                      backgroundColor: active ? colors.forest700 : colors.ivory50,
-                      borderColor: active ? colors.forest700 : colors.sage600,
-                      color: active ? colors.ivory50 : colors.ink900,
-                    }}
-                  >
-                    {getOperationLabel(lang, op.id)}
-                  </button>
-                );
-              })}
-            </div>
+            );
+          })}
+
+          <div className="ml-auto flex items-center gap-2">
+            <input
+              type="time"
+              value={startTime}
+              onChange={(e) => setStartTime(e.target.value)}
+              aria-label={t(lang, 'searchStartTime')}
+              className="min-h-[44px] rounded-lg border px-2.5 text-sm tabular-nums"
+              style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+            />
+            <span className="text-sm" style={{ color: colors.sage600 }}>–</span>
+            <input
+              type="time"
+              value={endTime}
+              onChange={(e) => setEndTime(e.target.value)}
+              aria-label={t(lang, 'searchEndTime')}
+              className="min-h-[44px] rounded-lg border px-2.5 text-sm tabular-nums"
+              style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
+            />
           </div>
-        </section>
+        </div>
 
-        {!requestedTimeRange && <p role="alert" className="rounded-lg p-3 text-base font-medium" style={{ backgroundColor: colors.statusDangerBg, color: colors.statusDanger }}>{t(lang, 'invalidSearchWindow')}</p>}
+        {!requestedTimeRange && (
+          <p role="alert" className="text-sm font-semibold" style={{ color: colors.statusDanger }}>
+            {t(lang, 'invalidSearchWindow')}
+          </p>
+        )}
+      </section>
 
-        <div className="results-heading"><h2>{t(lang, 'exploreTitle')}</h2><p>{loading ? '…' : filteredItems.length} {t(lang, 'machinesFound')}</p></div>
+      {/* Results Header */}
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-base font-semibold tabular-nums" style={{ color: colors.forest900 }}>
+          {loading ? t(lang, 'searchLoading') : `${filteredItems.length} ${t(lang, 'machinesFound')}`}
+        </p>
+        <p className="text-sm" style={{ color: colors.sage600 }}>
+          {selectedPreset.village}, {selectedPreset.taluka} · {radiusKm} km
+        </p>
+      </div>
 
-        {loading ? (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {[1, 2, 3, 4].map((idx) => (
-              <div
-                key={idx}
-                className="h-56 animate-pulse rounded-xl border"
-                style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
-              />
-            ))}
-          </div>
-        ) : filteredItems.length === 0 ? (
-          <section
-            className="rounded-xl border p-8 text-center space-y-4"
-            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+      {loading ? (
+        <div className="grid gap-4 md:grid-cols-2">
+          {[1, 2, 3, 4].map((skeleton) => (
+            <div
+              key={skeleton}
+              className="h-56 animate-pulse rounded-xl border"
+              style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+            />
+          ))}
+        </div>
+      ) : filteredItems.length === 0 ? (
+        <section
+          className="rounded-xl border p-8 text-center space-y-4"
+          style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+        >
+          <p className="text-lg font-medium">{t(lang, 'noEquipmentFound')}</p>
+          <button
+            type="button"
+            onClick={() => setRadiusKm(50)}
+            className="min-h-[48px] rounded-lg px-5 py-2.5 text-base font-semibold"
+            style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
           >
-            <p className="text-lg font-medium">{t(lang, 'noEquipmentFound')}</p>
-            <button
-              type="button"
-              onClick={() => setRadiusKm(50)}
-              className="min-h-[48px] rounded-lg px-5 py-3 text-base font-semibold"
-              style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
-            >
-              {t(lang, 'expandRadius')}
-            </button>
-          </section>
-        ) : (
-          <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {filteredItems.map((item) => {
-              const pulse = getAvailabilityPulseStatus(item.availability_confirmed_at);
-              const pulseLabel =
-                pulse.status === 'fresh'
-                  ? t(lang, 'pulseFresh')
-                  : pulse.status === 'recent'
-                    ? t(lang, 'pulseRecent')
-                    : t(lang, 'pulseStale');
+            {t(lang, 'expandRadius')}
+          </button>
+        </section>
+      ) : viewMode === 'radar' ? (
+        <VillageRadarMap
+          lang={lang}
+          center={selectedPreset}
+          radiusKm={radiusKm}
+          items={filteredItems}
+          dateStr={dateStr}
+          startTime={startTime}
+          endTime={endTime}
+        />
+      ) : (
+        <section className="grid gap-5 md:grid-cols-2">
+          {filteredItems.map((item) => {
+            const pulse = getAvailabilityPulseStatus(item.availability_confirmed_at);
+            const fairRate = computeFairRateComparison(item, items.length > 1 ? items : DEMO_EQUIPMENT_CATALOG);
+            const reliability = ownerReliabilityMap.get(item.owner_id);
+            const isSaved = savedIds.includes(item.id);
+            const fairRateLabel =
+              fairRate?.badge === 'below_avg'
+                ? t(lang, 'fairRateBelow')
+                : fairRate?.badge === 'above_avg'
+                  ? t(lang, 'fairRateAbove')
+                  : t(lang, 'fairRateAtMarket');
 
-              return (
-                <article
-                  key={item.id}
-                  className="listing-card"
-                  style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
-                >
-                  <div className="listing-stamp" aria-hidden="true">
-                    <span>{getCategoryLabel(lang, item.category)}</span>
-                    <strong>{item.horsepower ? `${item.horsepower} HP` : item.condition === 'excellent' ? 'A+' : 'A'}</strong>
-                    <small>{item.village}</small>
-                  </div>
-                  <div className="listing-content space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span
-                        className="rounded-full px-3 py-1 text-xs font-semibold uppercase"
-                        style={{
-                          backgroundColor: item.is_available_for_window === true ? colors.statusSuccessBg : item.is_available_for_window === false ? colors.statusDangerBg : colors.statusWarningBg,
-                          color: item.is_available_for_window === true ? colors.statusSuccess : item.is_available_for_window === false ? colors.statusDanger : colors.statusWarning,
-                        }}
-                      >
-                        {item.is_available_for_window === true ? t(lang, 'availableForWindow') : item.is_available_for_window === false ? t(lang, 'busyForWindow') : t(lang, 'confirmWindow')}
-                      </span>
-                      <span className="text-xs font-medium" style={{ color: colors.sage600 }}>{pulseLabel}</span>
-                      <span className="text-sm font-semibold" style={{ color: colors.sage600 }}>
-                        {item.distance_km.toFixed(1)} km · {item.village}
-                      </span>
-                    </div>
-
-                    <div>
-                      <h2 className="text-xl font-semibold">{item.title}</h2>
-                      <p className="text-base" style={{ color: colors.sage600 }}>
-                        {item.brand_model}
-                        {item.horsepower ? ` · ${item.horsepower} HP` : ''} · {getConditionLabel(lang, item.condition)}
+            return (
+              <article
+                key={item.id}
+                className="rounded-xl border p-5 flex flex-col justify-between gap-4"
+                style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium flex flex-wrap items-center gap-x-2 gap-y-0.5" style={{ color: colors.sage600 }}>
+                        <span>{getCategoryLabel(lang, item.category)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{getConditionLabel(lang, item.condition)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">{item.distance_km.toFixed(1)} km</span>
+                      </p>
+                      <h2 className="mt-1 text-xl font-semibold" style={{ color: colors.forest900 }}>
+                        {item.title}
+                      </h2>
+                      <p className="text-sm flex items-center gap-1.5 mt-0.5" style={{ color: colors.sage600 }}>
+                        <MapPin className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>
+                          {item.village}, {item.taluka} · {item.brand_model}
+                        </span>
                       </p>
                     </div>
 
-                    <div className="flex flex-wrap gap-2">
-                      <span
-                        className="rounded-md px-2.5 py-1 text-xs font-semibold"
-                        style={{
-                          backgroundColor: item.equipment_verified_at
-                            ? colors.statusSuccessBg
-                            : colors.ivory50,
-                          color: item.equipment_verified_at
-                            ? colors.statusSuccess
-                            : colors.sage600,
-                        }}
-                      >
-                        {item.equipment_verified_at
-                          ? t(lang, 'verifiedBadge')
-                          : t(lang, 'pendingVerificationBadge')}
-                      </span>
-                      {item.operator_included && (
-                        <span
-                          className="rounded-md px-2.5 py-1 text-xs font-semibold"
-                          style={{ backgroundColor: colors.ivory50, color: colors.ink900 }}
-                        >
-                          {t(lang, 'operatorIncluded')}
-                        </span>
-                      )}
-                      <span
-                        className="rounded-md px-2.5 py-1 text-xs font-semibold"
-                        style={{ backgroundColor: colors.ivory50, color: colors.ink900 }}
-                      >
-                        {item.fuel_included ? t(lang, 'fuelIncluded') : t(lang, 'fuelExtra')}
-                      </span>
-                    </div>
-
-                    <div
-                      className="rounded-lg border p-3 flex flex-wrap gap-4 tabular-nums"
-                      style={{ backgroundColor: colors.ivory50, borderColor: colors.sage200 }}
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleSave(item.id)}
+                      aria-pressed={isSaved}
+                      aria-label={isSaved ? t(lang, 'savedEquipment') : t(lang, 'saveEquipment')}
+                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border shrink-0"
+                      style={{
+                        backgroundColor: isSaved ? colors.gold100 : colors.ivory50,
+                        borderColor: isSaved ? colors.gold500 : colors.sage200,
+                        color: colors.forest900,
+                      }}
                     >
-                      {item.hourly_rate_paise !== null && (
-                        <div>
-                          <span className="text-lg font-bold">
-                            {formatPaiseToInr(item.hourly_rate_paise)}
-                          </span>
-                          <span className="text-sm" style={{ color: colors.sage600 }}>
-                            {t(lang, 'perHour')}
-                          </span>
-                        </div>
-                      )}
-                      {item.per_acre_rate_paise !== null && (
-                        <div>
-                          <span className="text-lg font-bold">
-                            {formatPaiseToInr(item.per_acre_rate_paise)}
-                          </span>
-                          <span className="text-sm" style={{ color: colors.sage600 }}>
-                            {t(lang, 'perAcre')}
-                          </span>
-                        </div>
-                      )}
-                      {item.daily_rate_paise !== null && (
-                        <div>
-                          <span className="text-lg font-bold">
-                            {formatPaiseToInr(item.daily_rate_paise)}
-                          </span>
-                          <span className="text-sm" style={{ color: colors.sage600 }}>
-                            {t(lang, 'perDay')}
-                          </span>
-                        </div>
-                      )}
-                      <div className="text-sm self-center" style={{ color: colors.sage600 }}>
-                        {t(lang, 'deliveryFeeLabel')}: {formatPaiseToInr(item.delivery_fee_paise)}
-                      </div>
-                    </div>
+                      {isSaved ? <BookmarkCheck className="w-5 h-5" /> : <Bookmark className="w-5 h-5" />}
+                    </button>
                   </div>
 
+                  {/* Key Rates */}
+                  <div
+                    className="rounded-lg border p-3.5 flex flex-wrap items-baseline justify-between gap-2 tabular-nums"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage200 }}
+                  >
+                    <div>
+                      <span className="text-2xl font-bold" style={{ color: colors.forest900 }}>
+                        {formatPaiseToInr(item.hourly_rate_paise ?? item.per_acre_rate_paise ?? item.daily_rate_paise)}
+                      </span>
+                      <span className="text-sm font-medium ml-1" style={{ color: colors.sage600 }}>
+                        {item.hourly_rate_paise
+                          ? t(lang, 'perHour')
+                          : item.per_acre_rate_paise
+                            ? t(lang, 'perAcre')
+                            : t(lang, 'perDay')}
+                      </span>
+                    </div>
+                    <span className="text-sm font-medium" style={{ color: colors.sage600 }}>
+                      {t(lang, 'deliveryFeeLabel')}: {formatPaiseToInr(item.delivery_fee_paise)}
+                    </span>
+                  </div>
+
+                  {/* Trust, FairRate, Pulse & Reliability (clean inline text) */}
+                  <div className="space-y-1.5 text-sm">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span
+                        className="font-semibold inline-flex items-center gap-1"
+                        style={{
+                          color: item.equipment_verified_at ? colors.statusSuccess : colors.sage600,
+                        }}
+                      >
+                        <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        {item.equipment_verified_at ? t(lang, 'verifiedBadge') : t(lang, 'pendingVerificationBadge')}
+                      </span>
+                      <span aria-hidden="true" style={{ color: colors.sage600 }}>·</span>
+                      <span
+                        className="font-semibold"
+                        style={{ color: pulse.status === 'fresh' ? colors.statusSuccess : colors.statusWarning }}
+                      >
+                        {pulse.status === 'fresh'
+                          ? t(lang, 'pulseFresh')
+                          : pulse.status === 'recent'
+                            ? t(lang, 'pulseRecent')
+                            : t(lang, 'pulseStale')}
+                      </span>
+                    </div>
+
+                    {fairRate && (
+                      <p className="flex items-center gap-1.5 tabular-nums font-medium" style={{ color: colors.ink900 }}>
+                        {fairRate.badge === 'below_avg' ? (
+                          <TrendingDown className="w-4 h-4 shrink-0" style={{ color: colors.statusSuccess }} aria-hidden="true" />
+                        ) : (
+                          <TrendingUp className="w-4 h-4 shrink-0" style={{ color: colors.gold500 }} aria-hidden="true" />
+                        )}
+                        <span>
+                          {t(lang, 'fairRateTitle')}: <strong>{fairRateLabel}</strong> (
+                          {fairRate.deltaPercent > 0 ? `+${fairRate.deltaPercent}%` : `${fairRate.deltaPercent}%`} vs{' '}
+                          {formatPaiseToInr(fairRate.peerMedianPaise)})
+                        </span>
+                      </p>
+                    )}
+
+                    {reliability && (
+                      <p className="text-sm tabular-nums" style={{ color: colors.sage600 }}>
+                        {t(lang, 'reliabilityTitle')}:{' '}
+                        <span className="font-semibold" style={{ color: colors.ink900 }}>
+                          {reliability.isNewListing ? t(lang, 'reliabilityNewListing') : reliability.label}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2 pt-2 border-t" style={{ borderColor: colors.sage200 }}>
                   <Link
-                  href={`/equipment/${item.id}?date=${dateStr}&start=${startTime}&end=${endTime}`}
-                    className="listing-action min-h-[48px] inline-flex items-center justify-center rounded-lg px-4 py-3 text-base font-semibold"
-                    style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                    href={`/equipment/${item.id}?date=${dateStr}&start=${startTime}&end=${endTime}`}
+                    className="min-h-[44px] flex-1 inline-flex items-center justify-center rounded-lg border px-4 py-2 text-base font-semibold"
+                    style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600, color: colors.ink900 }}
                   >
                     {t(lang, 'viewDetails')}
                   </Link>
-                </article>
-              );
-            })}
-          </section>
-        )}
-      </div>
+                  <Link
+                    href={`/equipment/${item.id}/book?date=${dateStr}&start=${startTime}&end=${endTime}`}
+                    className="min-h-[44px] flex-1 inline-flex items-center justify-center rounded-lg px-4 py-2 text-base font-bold"
+                    style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                  >
+                    {t(lang, 'requestBooking')}
+                  </Link>
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      )}
     </main>
   );
 }
-

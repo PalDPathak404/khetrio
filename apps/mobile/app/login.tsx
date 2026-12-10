@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import {
@@ -16,11 +17,14 @@ import { colors, radii, spacing, touchTargets, typography } from '@khetrio/ui-to
 import { useAuth } from '../src/context/AuthContext';
 import { getSupabaseClient } from '../src/lib/supabase';
 
+WebBrowser.maybeCompleteAuthSession();
+
 const LANGUAGES: readonly PreferredLanguage[] = ['gu', 'hi', 'en'];
+const GOOGLE_REDIRECT_URL = 'khetrio://login';
 
 export default function LoginScreen() {
   const router = useRouter();
-  const { configured, lang, setLang } = useAuth();
+  const { configured, lang, setLang, refreshProfile } = useAuth();
   const [tab, setTab] = useState<'otp' | 'email'>('otp');
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
@@ -30,6 +34,33 @@ export default function LoginScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const routeAfterAuth = async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      router.replace('/(tabs)');
+      return;
+    }
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      router.replace('/onboarding');
+      return;
+    }
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    await refreshProfile();
+    if (!profile) {
+      router.replace('/onboarding');
+    } else {
+      router.replace('/(tabs)');
+    }
+  };
 
   const handleSendOtp = async () => {
     const supabase = getSupabaseClient();
@@ -66,7 +97,7 @@ export default function LoginScreen() {
       setError(verifyError.message);
       return;
     }
-    router.replace('/onboarding');
+    await routeAfterAuth();
   };
 
   const handleEmailSignIn = async () => {
@@ -85,7 +116,7 @@ export default function LoginScreen() {
       setError(signInError.message);
       return;
     }
-    router.replace('/onboarding');
+    await routeAfterAuth();
   };
 
   const handleGoogleSignIn = async () => {
@@ -93,20 +124,45 @@ export default function LoginScreen() {
     if (!supabase) return;
     setBusy(true);
     setError(null);
-    const redirectTo = Linking.createURL('auth/callback');
+
     try {
       const { data, error: oauthError } = await supabase.auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo, skipBrowserRedirect: true },
+        options: {
+          redirectTo: GOOGLE_REDIRECT_URL,
+          skipBrowserRedirect: true,
+        },
       });
       if (oauthError || !data.url) throw oauthError ?? new Error('OAuth URL unavailable');
-      const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
-      if (result.type !== 'success' || !result.url) return;
-      const code = Linking.parse(result.url).queryParams?.code;
-      if (typeof code !== 'string') throw new Error('Authorization code unavailable');
-      const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
-      if (exchangeError) throw exchangeError;
-      router.replace('/onboarding');
+
+      const result = await WebBrowser.openAuthSessionAsync(data.url, GOOGLE_REDIRECT_URL);
+      if (result.type !== 'success' || !result.url) {
+        setBusy(false);
+        return;
+      }
+
+      const parsed = Linking.parse(result.url);
+      const code = parsed.queryParams?.code;
+      if (typeof code === 'string') {
+        const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
+        if (exchangeError) throw exchangeError;
+      } else {
+        // Fallback for implicit fragment tokens if configured on GoTrue
+        const hashPart = result.url.split('#')[1] ?? '';
+        const hashParams = new URLSearchParams(hashPart);
+        const accessToken = hashParams.get('access_token');
+        const refreshToken = hashParams.get('refresh_token');
+        if (!accessToken || !refreshToken) {
+          throw new Error('Authorization code unavailable');
+        }
+        const { error: sessionError } = await supabase.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+        });
+        if (sessionError) throw sessionError;
+      }
+
+      await routeAfterAuth();
     } catch {
       setError(t(lang, 'googleSignInError'));
     } finally {
@@ -144,6 +200,27 @@ export default function LoginScreen() {
           </View>
         ) : (
           <View style={styles.card}>
+            {error && <Text style={styles.errorText}>{error}</Text>}
+            {notice && <Text style={styles.noticeText}>{notice}</Text>}
+
+            <Pressable
+              disabled={busy}
+              onPress={() => void handleGoogleSignIn()}
+              accessibilityRole="button"
+              style={styles.googleButton}
+            >
+              <Ionicons name="logo-google" size={20} color={colors.forest900} />
+              <Text style={styles.googleButtonText}>{t(lang, 'continueWithGoogle')}</Text>
+            </Pressable>
+
+            <View style={styles.dividerRow}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.helperText}>
+                {lang === 'gu' ? 'અથવા' : lang === 'hi' ? 'या' : 'or'}
+              </Text>
+              <View style={styles.dividerLine} />
+            </View>
+
             <View style={styles.tabRow}>
               <Pressable
                 onPress={() => {
@@ -171,23 +248,6 @@ export default function LoginScreen() {
                   {t(lang, 'demoEmailTab')}
                 </Text>
               </Pressable>
-            </View>
-
-            {error && <Text style={styles.errorText}>{error}</Text>}
-            {notice && <Text style={styles.noticeText}>{notice}</Text>}
-
-            <Pressable
-              disabled={busy}
-              onPress={() => void handleGoogleSignIn()}
-              accessibilityRole="button"
-              style={styles.googleButton}
-            >
-              <Text style={styles.googleButtonText}>{t(lang, 'continueWithGoogle')}</Text>
-            </Pressable>
-            <View style={styles.dividerRow}>
-              <View style={styles.dividerLine} />
-              <Text style={styles.helperText}>{lang === 'gu' ? 'અથવા' : lang === 'hi' ? 'या' : 'or'}</Text>
-              <View style={styles.dividerLine} />
             </View>
 
             {tab === 'otp' ? (
@@ -368,9 +428,11 @@ const styles = StyleSheet.create({
   googleButton: {
     minHeight: touchTargets.mobileMinDp,
     borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.sage600,
+    borderWidth: 2,
+    borderColor: colors.forest700,
     backgroundColor: colors.ivory50,
+    flexDirection: 'row',
+    gap: spacing.sm,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -392,4 +454,3 @@ const styles = StyleSheet.create({
     fontSize: typography.bodyMinPx,
   },
 });
-

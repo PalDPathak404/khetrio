@@ -132,3 +132,32 @@ export interface Booking {
   updated_at: string;
 }
 
+export interface SavedEquipment {
+  user_id: string;
+  equipment_id: string;
+  created_at: string;
+}
+
+export interface AppNotification {
+  id: string;
+  user_id: string;
+  booking_id: string | null;
+  title: string;
+  body: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface Review {
+  id: string;
+  booking_id: string;
+  reviewer_id: string;
+  reviewee_id: string;
+  rating: number;
+  condition_rating: number | null;
+  on_time: boolean | null;
+  comment: string | null;
+  created_at: string;
+}
+
+

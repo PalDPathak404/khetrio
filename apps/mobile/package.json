@@ -11,10 +11,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@khetrio/shared": "workspace:*",
-    "@khetrio/ui-tokens": "workspace:*",
+    "@expo/vector-icons": "^14.1.0",
+    "@khetrio/shared": "*",
+    "@khetrio/ui-tokens": "*",
     "@supabase/supabase-js": "^2.49.4",
     "expo": "~53.0.0",
+    "expo-auth-session": "~6.1.5",
     "expo-linking": "~7.1.7",
     "expo-network": "~7.1.5",
     "expo-router": "~5.0.0",

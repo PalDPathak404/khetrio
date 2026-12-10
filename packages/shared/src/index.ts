@@ -9,6 +9,8 @@ export * from './marketplace';
 export * from './booking';
 export * from './voice';
 export * from './owner-dashboard';
+export * from './fair-rate';
+export * from './reliability';
 
 export const KHETRIO_APP_META = {
   name: 'Khetrio',

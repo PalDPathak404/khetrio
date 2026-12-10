@@ -7,7 +7,7 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "android": {
-      "package": "com.khetrio.app",
+      "package": "com.paldpathak404.khetrio",
       "adaptiveIcon": {
         "backgroundColor": "#143326"
       }
