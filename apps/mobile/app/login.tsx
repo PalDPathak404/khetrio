@@ -1,0 +1,341 @@
+import { useState } from 'react';
+import {
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Stack, useRouter } from 'expo-router';
+import { LANGUAGE_LABELS, t, type PreferredLanguage } from '@khetrio/shared';
+import { colors, radii, spacing, touchTargets, typography } from '@khetrio/ui-tokens';
+import { useAuth } from '../src/context/AuthContext';
+import { getSupabaseClient } from '../src/lib/supabase';
+
+const LANGUAGES: readonly PreferredLanguage[] = ['gu', 'hi', 'en'];
+
+export default function LoginScreen() {
+  const router = useRouter();
+  const { configured, lang, setLang } = useAuth();
+  const [tab, setTab] = useState<'otp' | 'email'>('otp');
+  const [phone, setPhone] = useState('');
+  const [otp, setOtp] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const handleSendOtp = async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+
+    const { error: otpError } = await supabase.auth.signInWithOtp({ phone: phone.trim() });
+    setBusy(false);
+
+    if (otpError) {
+      setError(otpError.message);
+      return;
+    }
+    setOtpSent(true);
+    setNotice(t(lang, 'otpSentNotice'));
+  };
+
+  const handleVerifyOtp = async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    setBusy(true);
+    setError(null);
+
+    const { error: verifyError } = await supabase.auth.verifyOtp({
+      phone: phone.trim(),
+      token: otp.trim(),
+      type: 'sms',
+    });
+    setBusy(false);
+
+    if (verifyError) {
+      setError(verifyError.message);
+      return;
+    }
+    router.replace('/onboarding');
+  };
+
+  const handleEmailSignIn = async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    setBusy(true);
+    setError(null);
+
+    const { error: signInError } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    setBusy(false);
+
+    if (signInError) {
+      setError(signInError.message);
+      return;
+    }
+    router.replace('/onboarding');
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <Stack.Screen options={{ title: t(lang, 'signIn') }} />
+      <ScrollView contentContainerStyle={styles.container}>
+        <View style={styles.langRow}>
+          {LANGUAGES.map((item) => {
+            const active = item === lang;
+            return (
+              <Pressable
+                key={item}
+                onPress={() => setLang(item)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                style={[styles.langChip, active && styles.langChipActive]}
+              >
+                <Text style={[styles.langChipText, active && styles.langChipTextActive]}>
+                  {LANGUAGE_LABELS[item]}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {!configured ? (
+          <View style={styles.warningCard}>
+            <Text style={styles.warningTitle}>{t(lang, 'supabaseNotConfiguredTitle')}</Text>
+            <Text style={styles.warningBody}>{t(lang, 'supabaseNotConfiguredBody')}</Text>
+          </View>
+        ) : (
+          <View style={styles.card}>
+            <View style={styles.tabRow}>
+              <Pressable
+                onPress={() => {
+                  setTab('otp');
+                  setError(null);
+                }}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: tab === 'otp' }}
+                style={[styles.tabButton, tab === 'otp' && styles.tabButtonActive]}
+              >
+                <Text style={[styles.tabText, tab === 'otp' && styles.tabTextActive]}>
+                  {t(lang, 'phoneOtpTab')}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setTab('email');
+                  setError(null);
+                }}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: tab === 'email' }}
+                style={[styles.tabButton, tab === 'email' && styles.tabButtonActive]}
+              >
+                <Text style={[styles.tabText, tab === 'email' && styles.tabTextActive]}>
+                  {t(lang, 'demoEmailTab')}
+                </Text>
+              </Pressable>
+            </View>
+
+            {error && <Text style={styles.errorText}>{error}</Text>}
+            {notice && <Text style={styles.noticeText}>{notice}</Text>}
+
+            {tab === 'otp' ? (
+              <View style={styles.formGap}>
+                <Text style={styles.label}>{t(lang, 'phoneLabel')}</Text>
+                <TextInput
+                  value={phone}
+                  onChangeText={setPhone}
+                  placeholder={t(lang, 'phonePlaceholder')}
+                  keyboardType="phone-pad"
+                  autoCapitalize="none"
+                  style={styles.input}
+                />
+                <Pressable
+                  disabled={busy}
+                  onPress={handleSendOtp}
+                  accessibilityRole="button"
+                  style={styles.primaryButton}
+                >
+                  <Text style={styles.primaryButtonText}>{t(lang, 'sendOtp')}</Text>
+                </Pressable>
+
+                {otpSent && (
+                  <>
+                    <Text style={styles.label}>{t(lang, 'otpLabel')}</Text>
+                    <TextInput
+                      value={otp}
+                      onChangeText={setOtp}
+                      placeholder="123456"
+                      keyboardType="number-pad"
+                      style={styles.input}
+                    />
+                    <Pressable
+                      disabled={busy}
+                      onPress={handleVerifyOtp}
+                      accessibilityRole="button"
+                      style={styles.primaryButton}
+                    >
+                      <Text style={styles.primaryButtonText}>{t(lang, 'verifyOtp')}</Text>
+                    </Pressable>
+                  </>
+                )}
+              </View>
+            ) : (
+              <View style={styles.formGap}>
+                <Text style={styles.helperText}>{t(lang, 'demoQuickFill')}</Text>
+                <View style={styles.quickFillRow}>
+                  <Pressable
+                    onPress={() => setEmail('ramesh.farmer@demo.khetrio.in')}
+                    style={styles.demoChip}
+                  >
+                    <Text style={styles.demoChipText}>{t(lang, 'demoFarmerLabel')}</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setEmail('harshad.owner@demo.khetrio.in')}
+                    style={styles.demoChip}
+                  >
+                    <Text style={styles.demoChipText}>{t(lang, 'demoOwnerLabel')}</Text>
+                  </Pressable>
+                </View>
+
+                <Text style={styles.label}>{t(lang, 'emailLabel')}</Text>
+                <TextInput
+                  value={email}
+                  onChangeText={setEmail}
+                  placeholder="ramesh.farmer@demo.khetrio.in"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  style={styles.input}
+                />
+
+                <Text style={styles.label}>{t(lang, 'passwordLabel')}</Text>
+                <TextInput
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry
+                  style={styles.input}
+                />
+
+                <Pressable
+                  disabled={busy}
+                  onPress={handleEmailSignIn}
+                  accessibilityRole="button"
+                  style={styles.primaryButton}
+                >
+                  <Text style={styles.primaryButtonText}>{t(lang, 'signInWithEmail')}</Text>
+                </Pressable>
+              </View>
+            )}
+          </View>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: colors.ivory50 },
+  container: { padding: spacing.lg, gap: spacing.lg },
+  langRow: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' },
+  langChip: {
+    minHeight: touchTargets.mobileMinDp,
+    paddingHorizontal: spacing.lg,
+    justifyContent: 'center',
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.sage600,
+    backgroundColor: colors.ivory100,
+  },
+  langChipActive: { backgroundColor: colors.gold500, borderColor: colors.gold500 },
+  langChipText: { color: colors.ink900, fontSize: typography.bodyMinPx, fontWeight: '600' },
+  langChipTextActive: { color: colors.ink900 },
+  warningCard: {
+    backgroundColor: colors.statusWarningBg,
+    borderColor: colors.gold500,
+    borderWidth: 1,
+    borderRadius: radii.lg,
+    padding: spacing.lg,
+    gap: spacing.sm,
+  },
+  warningTitle: { color: colors.statusWarning, fontSize: typography.cardTitlePx, fontWeight: '700' },
+  warningBody: { color: colors.statusWarning, fontSize: typography.bodyMinPx },
+  card: {
+    backgroundColor: colors.ivory100,
+    borderColor: colors.sage200,
+    borderWidth: 1,
+    borderRadius: radii.lg,
+    padding: spacing.lg,
+    gap: spacing.md,
+  },
+  tabRow: { flexDirection: 'row', gap: spacing.sm },
+  tabButton: {
+    flex: 1,
+    minHeight: touchTargets.mobileMinDp,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.forest700,
+    backgroundColor: colors.ivory50,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  tabButtonActive: { backgroundColor: colors.forest700 },
+  tabText: { color: colors.ink900, fontSize: typography.bodyMinPx, fontWeight: '600' },
+  tabTextActive: { color: colors.ivory50 },
+  formGap: { gap: spacing.sm },
+  label: { color: colors.ink900, fontSize: typography.bodyMinPx, fontWeight: '600' },
+  helperText: { color: colors.sage600, fontSize: typography.captionMinPx },
+  input: {
+    minHeight: touchTargets.mobileMinDp,
+    backgroundColor: colors.ivory50,
+    borderColor: colors.sage600,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    fontSize: typography.bodyMinPx,
+    color: colors.ink900,
+  },
+  quickFillRow: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' },
+  demoChip: {
+    minHeight: touchTargets.mobileMinDp,
+    backgroundColor: colors.gold100,
+    borderColor: colors.gold500,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    justifyContent: 'center',
+  },
+  demoChipText: { color: colors.ink900, fontSize: typography.captionMinPx, fontWeight: '600' },
+  primaryButton: {
+    minHeight: touchTargets.mobileMinDp,
+    backgroundColor: colors.forest700,
+    borderRadius: radii.md,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: spacing.xs,
+  },
+  primaryButtonText: { color: colors.ivory50, fontSize: typography.bodyMinPx, fontWeight: '700' },
+  errorText: {
+    backgroundColor: colors.statusDangerBg,
+    color: colors.statusDanger,
+    padding: spacing.md,
+    borderRadius: radii.md,
+    fontSize: typography.bodyMinPx,
+  },
+  noticeText: {
+    backgroundColor: colors.statusSuccessBg,
+    color: colors.statusSuccess,
+    padding: spacing.md,
+    borderRadius: radii.md,
+    fontSize: typography.bodyMinPx,
+  },
+});
+

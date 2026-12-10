@@ -4,6 +4,7 @@ export * from './types';
 export * from './schemas';
 export * from './pricing';
 export * from './state-machine';
+export * from './i18n';
 
 export const KHETRIO_APP_META = {
   name: 'Khetrio',
