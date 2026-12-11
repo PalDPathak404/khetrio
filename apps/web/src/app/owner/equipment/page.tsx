@@ -8,20 +8,28 @@ import {
   Camera,
   CheckCircle2,
   Clock,
+  Film,
   IndianRupee,
+  Link2,
   PauseCircle,
+  Play,
   PlayCircle,
   PlusCircle,
   RefreshCw,
   ShieldAlert,
   Tractor,
+  Trash2,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import {
   GUJARAT_LOCATION_PRESETS,
+  buildEquipmentMediaList,
   computeOwnerAnalytics,
   equipmentCreateSchema,
   formatPaiseToInr,
+  inferEquipmentMediaType,
+  isSafeMediaUrl,
   rangeBounds,
   t,
   type BlockReason,
@@ -29,17 +37,30 @@ import {
   type Equipment,
   type EquipmentCategory,
   type EquipmentCondition,
+  type EquipmentMediaRow,
   type PreferredLanguage,
   type UserRole,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
 import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
+import {
+  addEquipmentMediaUrls,
+  deleteEquipmentMediaItem,
+  fetchEquipmentMediaMap,
+  getPublicSupabaseUrl,
+  uploadEquipmentMediaBatch,
+  validateMediaFile,
+} from '@/lib/equipment-media';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import { createClient } from '@/lib/supabase/client';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
 
-const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+interface QueuedMediaFile {
+  id: string;
+  file: File;
+  previewUrl: string;
+  mediaType: 'image' | 'video';
+}
 
 function readCookieLang(): PreferredLanguage {
   if (typeof document === 'undefined') return 'en';
@@ -73,6 +94,8 @@ export default function OwnerEquipmentPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [mediaMap, setMediaMap] = useState<Record<string, EquipmentMediaRow[]>>({});
+  const [existingUrlInputs, setExistingUrlInputs] = useState<Record<string, string>>({});
 
   // Add equipment form state
   const [category, setCategory] = useState<EquipmentCategory>('rotavator');
@@ -85,6 +108,9 @@ export default function OwnerEquipmentPage() {
   const [presetId, setPresetId] = useState('pune');
   const [operatorIncluded, setOperatorIncluded] = useState(true);
   const [fuelIncluded, setFuelIncluded] = useState(true);
+  const [queuedFiles, setQueuedFiles] = useState<QueuedMediaFile[]>([]);
+  const [queuedUrls, setQueuedUrls] = useState<string[]>([]);
+  const [newMediaUrlInput, setNewMediaUrlInput] = useState('');
 
   // Quick availability block state
   const [blockEquipId, setBlockEquipId] = useState<string>('');
@@ -122,17 +148,25 @@ export default function OwnerEquipmentPage() {
       else setOwnerBookings((bookingResult.data ?? []) as typeof ownerBookings);
 
       if (list.length > 0) {
-        const result = await supabase
-          .from('availability_blocks')
-          .select('id,equipment_id,time_range,reason')
-          .in(
-            'equipment_id',
+        const [blocksResult, fetchedMedia] = await Promise.all([
+          supabase
+            .from('availability_blocks')
+            .select('id,equipment_id,time_range,reason')
+            .in(
+              'equipment_id',
+              list.map((item) => item.id)
+            ),
+          fetchEquipmentMediaMap(
+            supabase,
             list.map((item) => item.id)
-          );
-        if (result.error) setError(result.error.message);
-        else setAvailabilityBlocks((result.data ?? []) as typeof availabilityBlocks);
+          ),
+        ]);
+        if (blocksResult.error) setError(blocksResult.error.message);
+        else setAvailabilityBlocks((blocksResult.data ?? []) as typeof availabilityBlocks);
+        setMediaMap(fetchedMedia);
       } else {
         setAvailabilityBlocks([]);
+        setMediaMap({});
       }
     },
     [blockEquipId]
@@ -210,35 +244,130 @@ export default function OwnerEquipmentPage() {
     }
 
     setBusy(true);
-    const { error: insertError } = await supabase.from('equipment').insert({
-      owner_id: userId,
-      category: parsed.data.category,
-      title: parsed.data.title,
-      brand_model: parsed.data.brand_model,
-      horsepower: parsed.data.horsepower ?? null,
-      condition: parsed.data.condition,
-      hourly_rate_paise: parsed.data.hourly_rate_paise ?? null,
-      delivery_fee_paise: parsed.data.delivery_fee_paise,
-      operator_included: parsed.data.operator_included,
-      fuel_included: parsed.data.fuel_included,
-      service_radius_km: parsed.data.service_radius_km,
-      village: parsed.data.village,
-      taluka: parsed.data.taluka,
-      district: parsed.data.district,
-      location: `SRID=4326;POINT(${parsed.data.lng} ${parsed.data.lat})`,
-      availability_confirmed_at: new Date().toISOString(),
-    });
-    setBusy(false);
+    const { data: insertedRow, error: insertError } = await supabase
+      .from('equipment')
+      .insert({
+        owner_id: userId,
+        category: parsed.data.category,
+        title: parsed.data.title,
+        brand_model: parsed.data.brand_model,
+        horsepower: parsed.data.horsepower ?? null,
+        condition: parsed.data.condition,
+        hourly_rate_paise: parsed.data.hourly_rate_paise ?? null,
+        delivery_fee_paise: parsed.data.delivery_fee_paise,
+        operator_included: parsed.data.operator_included,
+        fuel_included: parsed.data.fuel_included,
+        service_radius_km: parsed.data.service_radius_km,
+        village: parsed.data.village,
+        taluka: parsed.data.taluka,
+        district: parsed.data.district,
+        location: `SRID=4326;POINT(${parsed.data.lng} ${parsed.data.lat})`,
+        availability_confirmed_at: new Date().toISOString(),
+      })
+      .select('id')
+      .single();
 
-    if (insertError) {
-      setError(insertError.message);
+    if (insertError || !insertedRow?.id) {
+      setBusy(false);
+      setError(insertError?.message ?? 'Unable to save equipment listing.');
       return;
     }
 
+    const mediaErrors: string[] = [];
+    let attachedMediaCount = 0;
+
+    if (queuedFiles.length > 0) {
+      const batchRes = await uploadEquipmentMediaBatch(
+        supabase,
+        userId,
+        insertedRow.id as string,
+        queuedFiles.map((q) => q.file),
+        0
+      );
+      attachedMediaCount += batchRes.uploadedCount;
+      mediaErrors.push(...batchRes.errors);
+    }
+
+    if (queuedUrls.length > 0) {
+      const urlRes = await addEquipmentMediaUrls(
+        supabase,
+        insertedRow.id as string,
+        queuedUrls,
+        attachedMediaCount
+      );
+      attachedMediaCount += urlRes.addedCount;
+      mediaErrors.push(...urlRes.errors);
+    }
+
+    setBusy(false);
+    queuedFiles.forEach((q) => URL.revokeObjectURL(q.previewUrl));
+    setQueuedFiles([]);
+    setQueuedUrls([]);
+    setNewMediaUrlInput('');
     setTitle('');
     setBrandModel('');
-    setNotice('Equipment listing saved.');
+
+    if (mediaErrors.length > 0) {
+      setError(`Equipment saved, but some media failed: ${mediaErrors[0]}`);
+    } else {
+      setNotice(
+        attachedMediaCount > 0
+          ? `Equipment listing saved with ${attachedMediaCount} photo/video item${attachedMediaCount === 1 ? '' : 's'}.`
+          : 'Equipment listing saved.'
+      );
+    }
     await loadOwnerEquipment(userId);
+  };
+
+  const handleQueueNewMediaFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    const fileList = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    if (fileList.length === 0) return;
+
+    setError(null);
+    const validQueued: QueuedMediaFile[] = [];
+    const validationErrors: string[] = [];
+
+    for (const file of fileList) {
+      const check = validateMediaFile(file);
+      if (!check.ok || !check.mediaType) {
+        validationErrors.push(check.error ?? `${file.name}: Invalid file.`);
+        continue;
+      }
+      validQueued.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        previewUrl: URL.createObjectURL(file),
+        mediaType: check.mediaType,
+      });
+    }
+
+    if (validationErrors.length > 0) {
+      setError(validationErrors[0]!);
+    }
+    if (validQueued.length > 0) {
+      setQueuedFiles((prev) => [...prev, ...validQueued]);
+    }
+  };
+
+  const handleRemoveQueuedFile = (id: string) => {
+    setQueuedFiles((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((item) => item.id !== id);
+    });
+  };
+
+  const handleAddQueuedMediaUrl = () => {
+    const cleaned = newMediaUrlInput.trim();
+    if (!cleaned) return;
+    if (!isSafeMediaUrl(cleaned)) {
+      setError('Enter a valid https:// image, MP4 video, or YouTube URL.');
+      return;
+    }
+    setError(null);
+    setQueuedUrls((prev) => [...prev, cleaned]);
+    setNewMediaUrlInput('');
   };
 
   const handleConfirmPulse = async (equipmentId: string) => {
@@ -275,22 +404,16 @@ export default function OwnerEquipmentPage() {
     await loadOwnerEquipment(userId);
   };
 
-  const handlePhotoUpload = async (equipmentId: string, event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+  const handleMediaFilesUpload = async (
+    equipmentId: string,
+    event: ChangeEvent<HTMLInputElement>
+  ) => {
+    const files = Array.from(event.target.files ?? []);
     event.target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
 
     setError(null);
     setNotice(null);
-
-    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
-      setError('Please upload a JPG, PNG, or WebP equipment photo.');
-      return;
-    }
-    if (file.size > MAX_IMAGE_BYTES) {
-      setError('Photo must be 5 MB or smaller.');
-      return;
-    }
 
     const supabase = createClient();
     if (!supabase || !userId) {
@@ -299,32 +422,67 @@ export default function OwnerEquipmentPage() {
     }
 
     setUploadingId(equipmentId);
-    const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
-    const storagePath = `${userId}/${equipmentId}/${Date.now()}.${ext}`;
-
-    const { error: uploadError } = await supabase.storage
-      .from('equipment-photos')
-      .upload(storagePath, file, { contentType: file.type, upsert: false });
-
-    if (uploadError) {
-      setUploadingId(null);
-      setError(uploadError.message);
-      return;
-    }
-
-    const { error: metaError } = await supabase.from('equipment_images').insert({
-      equipment_id: equipmentId,
-      storage_path: storagePath,
-      is_primary: true,
-    });
-
+    const existingCount = mediaMap[equipmentId]?.length ?? 0;
+    const { uploadedCount, errors } = await uploadEquipmentMediaBatch(
+      supabase,
+      userId,
+      equipmentId,
+      files,
+      existingCount
+    );
     setUploadingId(null);
-    if (metaError) {
-      setError(metaError.message);
+
+    if (errors.length > 0) {
+      setError(errors[0]!);
+    }
+    if (uploadedCount > 0) {
+      setNotice(
+        `Added ${uploadedCount} photo/video item${uploadedCount === 1 ? '' : 's'} to listing.`
+      );
+      await loadOwnerEquipment(userId);
+    }
+  };
+
+  const handleAddExistingMediaUrl = async (equipmentId: string) => {
+    const url = (existingUrlInputs[equipmentId] ?? '').trim();
+    if (!url) return;
+    const supabase = createClient();
+    if (!supabase || !userId) return;
+
+    setError(null);
+    setNotice(null);
+    setUploadingId(equipmentId);
+    const existingCount = mediaMap[equipmentId]?.length ?? 0;
+    const { addedCount, errors } = await addEquipmentMediaUrls(
+      supabase,
+      equipmentId,
+      [url],
+      existingCount
+    );
+    setUploadingId(null);
+
+    if (errors.length > 0) {
+      setError(errors[0]!);
       return;
     }
+    if (addedCount > 0) {
+      setExistingUrlInputs((prev) => ({ ...prev, [equipmentId]: '' }));
+      setNotice('Photo/video link added to listing.');
+      await loadOwnerEquipment(userId);
+    }
+  };
 
-    setNotice(t(lang, 'photoUploadedNotice'));
+  const handleDeleteMediaRow = async (row: EquipmentMediaRow) => {
+    const supabase = createClient();
+    if (!supabase || !userId) return;
+    setError(null);
+    const res = await deleteEquipmentMediaItem(supabase, row);
+    if (res.error) {
+      setError(res.error);
+      return;
+    }
+    setNotice('Media item removed.');
+    await loadOwnerEquipment(userId);
   };
 
   const handleAddBlock = async (e: FormEvent) => {
@@ -774,76 +932,187 @@ export default function OwnerEquipmentPage() {
               })}
             </section>
 
-            {/* Fleet Management & Equipment Photo Upload */}
+            {/* Fleet Management & Unlimited Equipment Photo/Video Gallery */}
             <section className="space-y-4">
-              {items.map((item) => (
-                <article
-                  key={item.id}
-                  className="rounded-xl border p-5 space-y-4"
-                  style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div>
-                      <h2 className="inline-flex items-center gap-2 text-lg font-bold">
-                        <Tractor className="w-5 h-5" style={{ color: colors.forest700 }} aria-hidden="true" />
-                        <span>{item.title}</span>
-                      </h2>
-                      <p className="text-base tabular-nums" style={{ color: colors.sage600 }}>
-                        {item.brand_model} · {formatPaiseToInr(item.hourly_rate_paise)}
-                        {t(lang, 'perHour')} · {item.is_active ? 'Active' : 'Paused'}
-                      </p>
+              {items.map((item) => {
+                const rawRows = mediaMap[item.id] ?? [];
+                const resolvedMedia = buildEquipmentMediaList(
+                  item.category,
+                  item.id,
+                  rawRows,
+                  getPublicSupabaseUrl()
+                );
+
+                return (
+                  <article
+                    key={item.id}
+                    className="rounded-xl border p-5 space-y-4"
+                    style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <h2 className="inline-flex items-center gap-2 text-lg font-bold">
+                          <Tractor className="w-5 h-5" style={{ color: colors.forest700 }} aria-hidden="true" />
+                          <span>{item.title}</span>
+                        </h2>
+                        <p className="text-base tabular-nums" style={{ color: colors.sage600 }}>
+                          {item.brand_model} · {formatPaiseToInr(item.hourly_rate_paise)}
+                          {t(lang, 'perHour')} · {item.is_active ? 'Active' : 'Paused'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleConfirmPulse(item.id)}
+                          className="min-h-[44px] inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold"
+                          style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                        >
+                          <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                          <span>{t(lang, 'confirmAvailableNow')}</span>
+                        </button>
+                        <label
+                          className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold cursor-pointer"
+                          style={{
+                            backgroundColor: colors.ivory50,
+                            borderColor: colors.gold500,
+                            color: colors.ink900,
+                          }}
+                        >
+                          <Camera className="w-4 h-4" aria-hidden="true" />
+                          <span>
+                            {uploadingId === item.id ? 'Uploading…' : 'Add Photos & Videos'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime"
+                            multiple
+                            disabled={uploadingId === item.id}
+                            onChange={(ev) => void handleMediaFilesUpload(item.id, ev)}
+                            className="sr-only"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleActive(item)}
+                          className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium"
+                          style={{
+                            backgroundColor: colors.ivory50,
+                            borderColor: colors.sage600,
+                            color: colors.ink900,
+                          }}
+                        >
+                          {item.is_active ? (
+                            <PauseCircle className="w-4 h-4" aria-hidden="true" />
+                          ) : (
+                            <PlayCircle className="w-4 h-4" aria-hidden="true" />
+                          )}
+                          <span>{item.is_active ? 'Pause Listing' : 'Activate'}</span>
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleConfirmPulse(item.id)}
-                        className="min-h-[44px] inline-flex items-center gap-2 rounded-lg px-4 py-2 text-base font-semibold"
-                        style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
-                      >
-                        <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                        <span>{t(lang, 'confirmAvailableNow')}</span>
-                      </button>
-                      <label
-                        className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-base font-medium cursor-pointer"
-                        style={{
-                          backgroundColor: colors.ivory50,
-                          borderColor: colors.gold500,
-                          color: colors.ink900,
-                        }}
-                      >
-                        <Camera className="w-4 h-4" aria-hidden="true" />
+
+                    {/* Current Photos & Videos Strip */}
+                    <div className="space-y-2.5 pt-2 border-t" style={{ borderColor: colors.sage200 }}>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold" style={{ color: colors.sage600 }}>
                         <span>
-                          {uploadingId === item.id ? 'Uploading…' : t(lang, 'uploadPhotoBtn')}
+                          Gallery ({rawRows.length > 0 ? `${rawRows.length} uploaded` : 'Default category photo'})
                         </span>
+                        <Link
+                          href={`/equipment/${item.id}`}
+                          className="underline"
+                          style={{ color: colors.forest700 }}
+                        >
+                          Preview Product Page
+                        </Link>
+                      </div>
+
+                      <div className="flex gap-2.5 overflow-x-auto pb-1">
+                        {resolvedMedia.map((m) => {
+                          const matchingRow = rawRows.find((r) => r.id === m.id);
+                          return (
+                            <div
+                              key={m.id}
+                              className="relative shrink-0 w-28 h-20 rounded-lg overflow-hidden border bg-black/10"
+                              style={{ borderColor: colors.sage200 }}
+                            >
+                              {m.mediaType === 'video' ? (
+                                m.youtubeId ? (
+                                  <img
+                                    src={`https://img.youtube.com/vi/${m.youtubeId}/hqdefault.jpg`}
+                                    alt={`${item.title} video`}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <video
+                                    src={m.url}
+                                    muted
+                                    playsInline
+                                    preload="metadata"
+                                    className="w-full h-full object-cover bg-black"
+                                  />
+                                )
+                              ) : (
+                                <img
+                                  src={m.url}
+                                  alt={item.title}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              )}
+                              {m.mediaType === 'video' && (
+                                <span className="pointer-events-none absolute inset-0 bg-black/35 flex items-center justify-center text-white">
+                                  <Play className="w-5 h-5 fill-current" aria-hidden="true" />
+                                </span>
+                              )}
+                              {matchingRow && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteMediaRow(matchingRow)}
+                                  aria-label="Remove media item"
+                                  className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/75 text-white inline-flex items-center justify-center hover:bg-red-700"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Paste direct image or video/YouTube link */}
+                      <div className="flex flex-wrap gap-2">
                         <input
-                          type="file"
-                          accept="image/jpeg,image/png,image/webp"
-                          disabled={uploadingId === item.id}
-                          onChange={(ev) => void handlePhotoUpload(item.id, ev)}
-                          className="sr-only"
+                          type="url"
+                          value={existingUrlInputs[item.id] ?? ''}
+                          onChange={(e) =>
+                            setExistingUrlInputs((prev) => ({
+                              ...prev,
+                              [item.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Paste image, MP4 video, or YouTube URL…"
+                          className="min-h-[40px] flex-1 min-w-[220px] rounded-lg border px-3 py-1.5 text-sm"
+                          style={{ backgroundColor: colors.ivory50, borderColor: colors.sage200 }}
                         />
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleActive(item)}
-                        className="min-h-[44px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-base font-medium"
-                        style={{
-                          backgroundColor: colors.ivory50,
-                          borderColor: colors.sage600,
-                          color: colors.ink900,
-                        }}
-                      >
-                        {item.is_active ? (
-                          <PauseCircle className="w-4 h-4" aria-hidden="true" />
-                        ) : (
-                          <PlayCircle className="w-4 h-4" aria-hidden="true" />
-                        )}
-                        <span>{item.is_active ? 'Pause Listing' : 'Activate'}</span>
-                      </button>
+                        <button
+                          type="button"
+                          disabled={uploadingId === item.id || !(existingUrlInputs[item.id] ?? '').trim()}
+                          onClick={() => void handleAddExistingMediaUrl(item.id)}
+                          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border px-3.5 text-sm font-semibold disabled:opacity-50"
+                          style={{
+                            backgroundColor: colors.ivory50,
+                            borderColor: colors.forest700,
+                            color: colors.forest900,
+                          }}
+                        >
+                          <Link2 className="w-4 h-4" aria-hidden="true" />
+                          <span>Add Media Link</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </section>
 
             {/* Add Equipment Form */}
@@ -1010,13 +1279,149 @@ export default function OwnerEquipmentPage() {
                 </label>
               </div>
 
+              {/* Unlimited Photos & Videos Section inside Add Equipment Form */}
+              <div
+                className="rounded-xl border p-4 space-y-3"
+                style={{ backgroundColor: colors.ivory50, borderColor: colors.sage200 }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold" style={{ color: colors.forest900 }}>
+                      Equipment Photos &amp; Demo Videos (Unlimited)
+                    </h3>
+                    <p className="text-xs" style={{ color: colors.sage600 }}>
+                      Upload as many photos (JPG/PNG/WebP) and field videos (MP4/WebM/MOV) as you want, or paste YouTube/video links.
+                    </p>
+                  </div>
+                  <label
+                    className="min-h-[42px] inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-bold cursor-pointer"
+                    style={{
+                      backgroundColor: colors.ivory100,
+                      borderColor: colors.forest700,
+                      color: colors.forest900,
+                    }}
+                  >
+                    <Camera className="w-4 h-4" aria-hidden="true" />
+                    <span>Select Photos / Videos</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime"
+                      multiple
+                      onChange={handleQueueNewMediaFiles}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+
+                {/* Paste URL input for new equipment */}
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="url"
+                    value={newMediaUrlInput}
+                    onChange={(e) => setNewMediaUrlInput(e.target.value)}
+                    placeholder="Optional: Paste photo URL, MP4 link, or YouTube video URL"
+                    className="min-h-[42px] flex-1 min-w-[220px] rounded-lg border px-3 py-2 text-sm"
+                    style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddQueuedMediaUrl}
+                    disabled={!newMediaUrlInput.trim()}
+                    className="min-h-[42px] inline-flex items-center gap-1.5 rounded-lg border px-4 text-sm font-semibold disabled:opacity-50"
+                    style={{
+                      backgroundColor: colors.ivory100,
+                      borderColor: colors.sage600,
+                      color: colors.ink900,
+                    }}
+                  >
+                    <Link2 className="w-4 h-4" aria-hidden="true" />
+                    <span>Add Link</span>
+                  </button>
+                </div>
+
+                {/* Live Previews of Queued Files & URLs */}
+                {(queuedFiles.length > 0 || queuedUrls.length > 0) && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold tabular-nums" style={{ color: colors.forest700 }}>
+                      Ready to attach: {queuedFiles.length + queuedUrls.length} item
+                      {queuedFiles.length + queuedUrls.length === 1 ? '' : 's'}
+                    </p>
+                    <div className="flex flex-wrap gap-2.5">
+                      {queuedFiles.map((q) => (
+                        <div
+                          key={q.id}
+                          className="relative w-28 h-20 rounded-lg overflow-hidden border bg-black/10"
+                          style={{ borderColor: colors.sage200 }}
+                        >
+                          {q.mediaType === 'video' ? (
+                            <video
+                              src={q.previewUrl}
+                              muted
+                              playsInline
+                              className="w-full h-full object-cover bg-black"
+                            />
+                          ) : (
+                            <img
+                              src={q.previewUrl}
+                              alt={q.file.name}
+                              className="w-full h-full object-cover"
+                            />
+                          )}
+                          {q.mediaType === 'video' && (
+                            <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-bold text-white inline-flex items-center gap-1">
+                              <Film className="w-3 h-3" /> Video
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveQueuedFile(q.id)}
+                            aria-label={`Remove ${q.file.name}`}
+                            className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/75 text-white inline-flex items-center justify-center hover:bg-red-700"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+
+                      {queuedUrls.map((url, idx) => {
+                        const kind = inferEquipmentMediaType(url);
+                        return (
+                          <div
+                            key={`${url}-${idx}`}
+                            className="relative flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium max-w-[260px]"
+                            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+                          >
+                            {kind === 'video' ? (
+                              <Film className="w-4 h-4 shrink-0" style={{ color: colors.forest700 }} />
+                            ) : (
+                              <Camera className="w-4 h-4 shrink-0" style={{ color: colors.forest700 }} />
+                            )}
+                            <span className="truncate">{url}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setQueuedUrls((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              aria-label="Remove link"
+                              className="p-0.5 rounded hover:bg-black/10"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <button
                 type="submit"
                 disabled={busy}
                 className="min-h-[48px] rounded-lg px-5 py-3 text-base font-semibold disabled:opacity-60"
                 style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
               >
-                {t(lang, 'addEquipment')}
+                {busy ? 'Saving & Uploading…' : t(lang, 'addEquipment')}
               </button>
             </form>
 

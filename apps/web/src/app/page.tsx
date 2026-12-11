@@ -19,12 +19,15 @@ import {
   formatPaiseToInr,
   t,
   type EquipmentListingItem,
+  type EquipmentMediaRow,
   type FarmWorkOperation,
   type PreferredLanguage,
   type Profile,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
+import { EquipmentCardMedia } from '@/components/EquipmentMediaGallery';
 import { RoleControls } from '@/components/RoleControls';
+import { fetchEquipmentMediaMap, getPublicSupabaseUrl } from '@/lib/equipment-media';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
 import { createClient } from '@/lib/supabase/server';
@@ -58,6 +61,7 @@ export default async function HomePage() {
   let activeEquipmentCount = 0;
   let completedBookingsCount = 0;
   let featuredMachines: EquipmentListingItem[] = [];
+  let featuredMediaMap: Record<string, EquipmentMediaRow[]> = {};
 
   if (configured) {
     const supabase = await createClient();
@@ -103,6 +107,13 @@ export default async function HomePage() {
             is_available_for_window: true,
           }));
         }
+      }
+
+      if (featuredMachines.length > 0) {
+        featuredMediaMap = await fetchEquipmentMediaMap(
+          supabase,
+          featuredMachines.map((m) => m.id)
+        );
       }
 
       if (user) {
@@ -422,10 +433,18 @@ export default async function HomePage() {
               return (
                 <article
                   key={item.id}
-                  className="rounded-xl border p-5 flex flex-col justify-between gap-4 transition-shadow hover:shadow-sm"
+                  className="rounded-xl border p-4 flex flex-col justify-between gap-4 transition-shadow hover:shadow-sm"
                   style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
                 >
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
+                    <EquipmentCardMedia
+                      equipmentId={item.id}
+                      category={item.category}
+                      title={item.title}
+                      mediaRows={featuredMediaMap[item.id]}
+                      supabaseUrl={getPublicSupabaseUrl()}
+                      href={`/equipment/${item.id}`}
+                    />
                     <div className="flex items-start justify-between gap-2">
                       <span
                         className="text-xs font-bold uppercase tracking-wide"

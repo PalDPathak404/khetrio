@@ -19,17 +19,20 @@ import {
   t,
   type BookingWithEquipment,
   type EquipmentListingItem,
+  type EquipmentMediaRow,
   type FarmWorkOperation,
   type PreferredLanguage,
   type TranslationKey,
 } from '@khetrio/shared';
 import { colors, spacing, typography } from '@khetrio/ui-tokens';
+import { MobileEquipmentCardPhoto } from '../../src/components/MobileEquipmentMedia';
 import { useAuth } from '../../src/context/AuthContext';
 import {
   haversineDistanceKm,
   resolveEquipmentMapPoint,
 } from '../../src/lib/geo';
 import { rememberEquipmentResults } from '../../src/lib/equipment-cache';
+import { fetchMobileEquipmentMediaMap } from '../../src/lib/equipment-media';
 import { getSupabaseClient } from '../../src/lib/supabase';
 
 const HERO_IMAGE = require('../../assets/images/home-hero.jpg');
@@ -69,6 +72,7 @@ export default function HomeTabScreen() {
   const [roleError, setRoleError] = useState<string | null>(null);
   const [activePass, setActivePass] = useState<BookingWithEquipment | null>(null);
   const [nearbyItems, setNearbyItems] = useState<EquipmentListingItem[]>([]);
+  const [mediaMap, setMediaMap] = useState<Record<string, EquipmentMediaRow[]>>({});
 
   useEffect(() => {
     const supabase = getSupabaseClient();
@@ -131,6 +135,10 @@ export default function HomeTabScreen() {
 
       rememberEquipmentResults(eqList);
       setNearbyItems(eqList);
+      if (eqList.length > 0) {
+        const fetchedMedia = await fetchMobileEquipmentMediaMap(eqList.map((e) => e.id));
+        if (mounted) setMediaMap(fetchedMedia);
+      }
     };
 
     void loadHomeData();
@@ -375,12 +383,20 @@ export default function HomeTabScreen() {
                   accessibilityRole="button"
                   style={({ pressed }) => [styles.nearbyCard, pressed && styles.pressedScale]}
                 >
+                  <MobileEquipmentCardPhoto
+                    equipmentId={item.id}
+                    category={item.category}
+                    title={item.title}
+                    mediaRows={mediaMap[item.id]}
+                    height={108}
+                    onPressCard={() => router.push(`/equipment/${item.id}`)}
+                  />
                   <View style={styles.nearbyCardTop}>
-                    <View style={styles.nearbyIconCircle}>
-                      <Ionicons name="construct" size={18} color={colors.forest900} />
-                    </View>
+                    <Text style={styles.nearbyCategoryText} numberOfLines={1}>
+                      {item.category.replace(/_/g, ' ').toUpperCase()}
+                    </Text>
                     {item.equipment_verified_at && (
-                      <Ionicons name="checkmark-circle" size={18} color={colors.statusSuccess} />
+                      <Ionicons name="checkmark-circle" size={16} color={colors.statusSuccess} />
                     )}
                   </View>
                   <Text style={styles.nearbyTitle} numberOfLines={2}>
@@ -667,6 +683,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+  },
+  nearbyCategoryText: {
+    color: colors.sage600,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    flex: 1,
   },
   nearbyIconCircle: {
     width: 36,

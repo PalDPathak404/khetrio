@@ -30,10 +30,12 @@ import {
   t,
   type EquipmentCategory,
   type EquipmentListingItem,
+  type EquipmentMediaRow,
   type FarmWorkOperation,
   type TranslationKey,
 } from '@khetrio/shared';
 import { colors, radii, spacing, touchTargets, typography } from '@khetrio/ui-tokens';
+import { MobileEquipmentCardPhoto } from '../../src/components/MobileEquipmentMedia';
 import { NearbyMachineryMap } from '../../src/components/NearbyMachineryMap';
 import { useAuth } from '../../src/context/AuthContext';
 import {
@@ -48,6 +50,7 @@ import {
   toggleMobileSavedEquipmentId,
 } from '../../src/lib/saved-equipment';
 import { rememberEquipmentResults } from '../../src/lib/equipment-cache';
+import { fetchMobileEquipmentMediaMap } from '../../src/lib/equipment-media';
 import { getSupabaseClient } from '../../src/lib/supabase';
 
 const WORK_LABEL_KEYS: Record<FarmWorkOperation, TranslationKey> = {
@@ -94,6 +97,7 @@ export default function ExploreTabScreen() {
   // Results & saved
   const [results, setResults] = useState<EquipmentListingItem[]>([]);
   const [allCatalogItems, setAllCatalogItems] = useState<EquipmentListingItem[]>([]);
+  const [mediaMap, setMediaMap] = useState<Record<string, EquipmentMediaRow[]>>({});
   const [savedIds, setSavedIds] = useState<string[]>([]);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -389,6 +393,12 @@ export default function ExploreTabScreen() {
       const typed = data as EquipmentListingItem[];
       rememberEquipmentResults(typed);
       setResults(typed);
+      const allIds = Array.from(
+        new Set([...typed.map((item) => item.id), ...mappedAll.map((item) => item.id)])
+      );
+      if (allIds.length > 0) {
+        void fetchMobileEquipmentMediaMap(allIds).then((map) => setMediaMap(map));
+      }
       setLoading(false);
       return;
     }
@@ -398,6 +408,11 @@ export default function ExploreTabScreen() {
       setResults([]);
     } else {
       setResults(mappedAll.filter((eq) => eq.distance_km <= radiusKm));
+      if (mappedAll.length > 0) {
+        void fetchMobileEquipmentMediaMap(mappedAll.map((item) => item.id)).then((map) =>
+          setMediaMap(map)
+        );
+      }
     }
     setLoading(false);
   }, [searchCenter, radiusKm, category, selectedDate]);
@@ -805,6 +820,14 @@ export default function ExploreTabScreen() {
 
               return (
                 <View key={item.id} style={styles.card}>
+                  <MobileEquipmentCardPhoto
+                    equipmentId={item.id}
+                    category={item.category}
+                    title={item.title}
+                    mediaRows={mediaMap[item.id]}
+                    height={176}
+                    onPressCard={() => router.push(`/equipment/${item.id}`)}
+                  />
                   <View style={styles.cardTopRow}>
                     <View style={styles.cardHeaderLeft}>
                       <View style={styles.titleRow}>

@@ -35,14 +35,17 @@ import {
   type BookingStatus,
   type EquipmentCategory,
   type EquipmentListingItem,
+  type EquipmentMediaRow,
   type FarmWorkOperation,
   type PreferredLanguage,
   type TranslationKey,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
+import { EquipmentCardMedia } from '@/components/EquipmentMediaGallery';
 import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
 import { VillageRadarMap } from '@/components/VillageRadarMap';
 import { VoiceDiscoveryBar } from '@/components/VoiceDiscoveryBar';
+import { fetchEquipmentMediaMap, getPublicSupabaseUrl } from '@/lib/equipment-media';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import { fetchSavedEquipmentIds, toggleSavedEquipmentId } from '@/lib/saved-equipment';
 import { createClient } from '@/lib/supabase/client';
@@ -141,6 +144,7 @@ export default function ExplorePage() {
   const [gpsBusy, setGpsBusy] = useState(false);
   const [items, setItems] = useState<EquipmentListingItem[]>([]);
   const [allCatalogItems, setAllCatalogItems] = useState<EquipmentListingItem[]>([]);
+  const [mediaMap, setMediaMap] = useState<Record<string, EquipmentMediaRow[]>>({});
   const [liveReviews, setLiveReviews] = useState<Array<{ reviewee_id: string; rating: number }>>([]);
   const [liveBookings, setLiveBookings] = useState<Array<{ owner_id: string; status: BookingStatus }>>([]);
   const [savedIds, setSavedIds] = useState<string[]>([]);
@@ -330,19 +334,24 @@ export default function ExplorePage() {
       const fetched = (data as EquipmentListingItem[]) ?? [];
       setItems(fetched);
 
+      const allIds = Array.from(
+        new Set([...fetched.map((item) => item.id), ...mappedCatalog.map((item) => item.id)])
+      );
       const ownerIds = Array.from(new Set(fetched.map((item) => item.owner_id)));
-      if (ownerIds.length > 0) {
-        const [{ data: revData }, { data: bkData }] = await Promise.all([
-          supabase.from('reviews').select('reviewee_id, rating').in('reviewee_id', ownerIds),
-          supabase.from('bookings').select('owner_id, status').in('owner_id', ownerIds),
-        ]);
-        if (active) {
-          setLiveReviews((revData as Array<{ reviewee_id: string; rating: number }> | null) ?? []);
-          setLiveBookings((bkData as Array<{ owner_id: string; status: BookingStatus }> | null) ?? []);
-        }
-      } else {
-        setLiveReviews([]);
-        setLiveBookings([]);
+
+      const [fetchedMediaMap, revRes, bkRes] = await Promise.all([
+        allIds.length > 0 ? fetchEquipmentMediaMap(supabase, allIds) : Promise.resolve({}),
+        ownerIds.length > 0
+          ? supabase.from('reviews').select('reviewee_id, rating').in('reviewee_id', ownerIds)
+          : Promise.resolve({ data: [] }),
+        ownerIds.length > 0
+          ? supabase.from('bookings').select('owner_id, status').in('owner_id', ownerIds)
+          : Promise.resolve({ data: [] }),
+      ]);
+      if (active) {
+        setMediaMap(fetchedMediaMap);
+        setLiveReviews((revRes.data as Array<{ reviewee_id: string; rating: number }> | null) ?? []);
+        setLiveBookings((bkRes.data as Array<{ owner_id: string; status: BookingStatus }> | null) ?? []);
       }
 
       setLoading(false);
@@ -1026,13 +1035,22 @@ export default function ExplorePage() {
             return (
               <article
                 key={item.id}
-                className="rounded-xl border p-5 flex flex-col justify-between gap-4 transition-shadow hover:shadow-sm"
+                className="rounded-xl border p-4 sm:p-5 flex flex-col justify-between gap-4 transition-shadow hover:shadow-sm"
                 style={{
                   backgroundColor: colors.ivory100,
                   borderColor: isCompared ? colors.gold500 : colors.sage200,
                 }}
               >
                 <div className="space-y-3">
+                  <EquipmentCardMedia
+                    equipmentId={item.id}
+                    category={item.category}
+                    title={item.title}
+                    mediaRows={mediaMap[item.id]}
+                    supabaseUrl={getPublicSupabaseUrl()}
+                    href={`/equipment/${item.id}?date=${dateStr}&start=${startTime}&end=${endTime}`}
+                  />
+
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-sm font-medium flex flex-wrap items-center gap-x-2 gap-y-0.5" style={{ color: colors.sage600 }}>

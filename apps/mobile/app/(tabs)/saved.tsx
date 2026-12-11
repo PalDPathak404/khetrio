@@ -15,13 +15,16 @@ import {
   formatPaiseToInr,
   t,
   type EquipmentListingItem,
+  type EquipmentMediaRow,
 } from '@khetrio/shared';
 import { colors, spacing, touchTargets } from '@khetrio/ui-tokens';
+import { MobileEquipmentCardPhoto } from '../../src/components/MobileEquipmentMedia';
 import { useAuth } from '../../src/context/AuthContext';
 import {
   getCachedEquipmentById,
   rememberEquipmentResults,
 } from '../../src/lib/equipment-cache';
+import { fetchMobileEquipmentMediaMap } from '../../src/lib/equipment-media';
 import {
   fetchMobileSavedEquipmentIds,
   subscribeMobileSavedIds,
@@ -33,6 +36,7 @@ export default function SavedTabScreen() {
   const router = useRouter();
   const { lang, user, configured } = useAuth();
   const [savedItems, setSavedItems] = useState<EquipmentListingItem[]>([]);
+  const [mediaMap, setMediaMap] = useState<Record<string, EquipmentMediaRow[]>>({});
   const [savedIds, setSavedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -84,6 +88,13 @@ export default function SavedTabScreen() {
       .filter((item): item is EquipmentListingItem => Boolean(item));
 
     setSavedItems(ordered);
+    if (ordered.length > 0) {
+      void fetchMobileEquipmentMediaMap(ordered.map((item) => item.id)).then((map) =>
+        setMediaMap(map)
+      );
+    } else {
+      setMediaMap({});
+    }
     setLoading(false);
   }, []);
 
@@ -176,6 +187,14 @@ export default function SavedTabScreen() {
         ) : (
           savedItems.map((item) => (
             <View key={item.id} style={styles.card}>
+              <MobileEquipmentCardPhoto
+                equipmentId={item.id}
+                category={item.category}
+                title={item.title}
+                mediaRows={mediaMap[item.id]}
+                height={158}
+                onPressCard={() => router.push(`/equipment/${item.id}`)}
+              />
               <View style={styles.rowBetween}>
                 <View style={styles.leftCol}>
                   <Text style={styles.cardTitle}>{item.title}</Text>

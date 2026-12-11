@@ -9,10 +9,13 @@ import {
   getAvailabilityPulseStatus,
   t,
   type EquipmentListingItem,
+  type EquipmentMediaRow,
   type PreferredLanguage,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
+import { EquipmentCardMedia } from '@/components/EquipmentMediaGallery';
 import { LANGUAGE_CHANGE_EVENT } from '@/components/LanguageSwitcher';
+import { fetchEquipmentMediaMap, getPublicSupabaseUrl } from '@/lib/equipment-media';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import { fetchSavedEquipmentIds, toggleSavedEquipmentId } from '@/lib/saved-equipment';
 import { createClient } from '@/lib/supabase/client';
@@ -30,6 +33,7 @@ export default function SavedEquipmentPage() {
   const configured = isSupabaseConfigured();
   const [lang, setLang] = useState<PreferredLanguage>('en');
   const [items, setItems] = useState<EquipmentListingItem[]>([]);
+  const [mediaMap, setMediaMap] = useState<Record<string, EquipmentMediaRow[]>>({});
   const [peerCatalog, setPeerCatalog] = useState<EquipmentListingItem[]>([]);
   const [authenticated, setAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -107,6 +111,15 @@ export default function SavedEquipmentPage() {
 
     setItems(resolvedSaved);
     setPeerCatalog(resolvedPeers);
+    if (resolvedSaved.length > 0) {
+      const fetchedMedia = await fetchEquipmentMediaMap(
+        supabase,
+        resolvedSaved.map((item) => item.id)
+      );
+      setMediaMap(fetchedMedia);
+    } else {
+      setMediaMap({});
+    }
     setLoading(false);
   }, []);
 
@@ -219,9 +232,18 @@ export default function SavedEquipmentPage() {
             return (
               <article
                 key={item.id}
-                className="rounded-xl border p-5 space-y-3"
+                className="rounded-xl border p-4 sm:p-5 space-y-3"
                 style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
               >
+                <EquipmentCardMedia
+                  equipmentId={item.id}
+                  category={item.category}
+                  title={item.title}
+                  mediaRows={mediaMap[item.id]}
+                  supabaseUrl={getPublicSupabaseUrl()}
+                  href={`/equipment/${item.id}`}
+                />
+
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h2 className="text-xl font-semibold" style={{ color: colors.forest900 }}>

@@ -19,14 +19,20 @@ import {
   type AvailabilityBlock,
   type Booking,
   type Equipment,
+  type EquipmentMediaRow,
   type Review,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
+import { MobileEquipmentDetailGallery } from '../../src/components/MobileEquipmentMedia';
 import { useAuth } from '../../src/context/AuthContext';
 import {
   fetchPublicEquipmentById,
   getCachedEquipmentById,
 } from '../../src/lib/equipment-cache';
+import {
+  fetchMobileEquipmentMediaForId,
+  getCachedMobileEquipmentMedia,
+} from '../../src/lib/equipment-media';
 import {
   fetchMobileSavedEquipmentIds,
   subscribeMobileSavedIds,
@@ -42,6 +48,9 @@ export default function MobileEquipmentDetailScreen() {
 
   const [equipment, setEquipment] = useState<Equipment | null>(() =>
     id ? getCachedEquipmentById(id) : null
+  );
+  const [mediaRows, setMediaRows] = useState<EquipmentMediaRow[]>(() =>
+    id ? getCachedMobileEquipmentMedia(id) : []
   );
   const [blocks, setBlocks] = useState<AvailabilityBlock[]>([]);
   const [ownerBookings, setOwnerBookings] = useState<Booking[]>([]);
@@ -77,8 +86,13 @@ export default function MobileEquipmentDetailScreen() {
         setLoading(true);
       }
 
-      const eq = await fetchPublicEquipmentById(id);
+      const [eq, fetchedMedia] = await Promise.all([
+        fetchPublicEquipmentById(id),
+        fetchMobileEquipmentMediaForId(id),
+      ]);
       if (!active) return;
+
+      setMediaRows(fetchedMedia);
 
       if (!eq) {
         setEquipment(null);
@@ -174,6 +188,13 @@ export default function MobileEquipmentDetailScreen() {
           { paddingBottom: Math.max(insets.bottom, 24) + 28 },
         ]}
       >
+        <MobileEquipmentDetailGallery
+          equipmentId={equipment.id}
+          category={equipment.category}
+          title={equipment.title}
+          mediaRows={mediaRows}
+        />
+
         <View style={styles.heroCard}>
           <View style={styles.heroTopRow}>
             <View style={{ flex: 1, gap: 4 }}>

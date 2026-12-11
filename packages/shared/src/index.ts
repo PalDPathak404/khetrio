@@ -13,6 +13,7 @@ export * from './fair-rate';
 export * from './reliability';
 export * from './phone';
 export * from './recommendations';
+export * from './media';
 
 export const KHETRIO_APP_META = {
   name: 'Khetrio',

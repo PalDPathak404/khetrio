@@ -12,7 +12,6 @@ import {
   MapPin,
   ShieldCheck,
   Star,
-  Tractor,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
@@ -29,10 +28,13 @@ import {
   type BookingStatus,
   type Equipment,
   type EquipmentListingItem,
+  type EquipmentMediaRow,
   type PreferredLanguage,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
+import { EquipmentMediaGallery } from '@/components/EquipmentMediaGallery';
 import { SaveEquipmentButton } from '@/components/SaveEquipmentButton';
+import { fetchSingleEquipmentMedia, getPublicSupabaseUrl } from '@/lib/equipment-media';
 import { LANGUAGE_COOKIE_NAME, normalizeLanguage } from '@/lib/language';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
 import { createClient } from '@/lib/supabase/server';
@@ -61,6 +63,7 @@ export default async function EquipmentDetailPage({
   const configured = isSupabaseConfigured();
   let equipment: Equipment | null = null;
   let blocks: AvailabilityBlock[] = [];
+  let mediaRows: EquipmentMediaRow[] = [];
   let peerCatalog: Equipment[] = [];
   let ownerBookings: Array<{ owner_id: string; status: BookingStatus; time_range: string; equipment_id: string }> = [];
   let ownerReviews: Array<{ reviewee_id: string; rating: number }> = [];
@@ -68,7 +71,7 @@ export default async function EquipmentDetailPage({
   if (configured) {
     const supabase = await createClient();
     if (supabase) {
-      const [{ data: eqData }, { data: blockData }] = await Promise.all([
+      const [{ data: eqData }, { data: blockData }, fetchedMedia] = await Promise.all([
         supabase.from('equipment').select('*').eq('id', id).maybeSingle(),
         supabase
           .from('availability_blocks')
@@ -76,7 +79,10 @@ export default async function EquipmentDetailPage({
           .eq('equipment_id', id)
           .order('created_at', { ascending: false })
           .limit(10),
+        fetchSingleEquipmentMedia(supabase, id),
       ]);
+
+      mediaRows = fetchedMedia;
 
       if (eqData) {
         equipment = eqData as Equipment;
@@ -326,23 +332,17 @@ export default async function EquipmentDetailPage({
           className="rounded-xl border p-6 space-y-6"
           style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
         >
-          <div
-            className="h-44 rounded-xl border flex flex-col items-center justify-center gap-2 text-center px-4"
-            style={{
-              backgroundColor: colors.sage200,
-              borderColor: colors.sage600,
-              color: colors.forest900,
-            }}
-          >
-            <Tractor className="w-10 h-10" aria-hidden="true" />
-            <p className="text-lg font-bold">
-              {equipment.brand_model}
-              {equipment.horsepower ? ` (${equipment.horsepower} HP)` : ''}
-            </p>
-            <p className="text-sm font-medium capitalize">
-              Condition: {equipment.condition} · Service Radius: {equipment.service_radius_km} km
-            </p>
-          </div>
+          <EquipmentMediaGallery
+            equipmentId={equipment.id}
+            category={equipment.category}
+            title={equipment.title}
+            brandModel={equipment.brand_model}
+            horsepower={equipment.horsepower}
+            condition={equipment.condition}
+            serviceRadiusKm={equipment.service_radius_km}
+            mediaRows={mediaRows}
+            supabaseUrl={getPublicSupabaseUrl()}
+          />
 
           <div className="flex flex-wrap gap-2">
             <span
