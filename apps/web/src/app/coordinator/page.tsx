@@ -50,7 +50,7 @@ export default function CoordinatorPage() {
   const [dateStr, setDateStr] = useState(() => getIndiaDateInputValue(1));
   const [startTime, setStartTime] = useState('08:00');
   const [endTime, setEndTime] = useState('11:00');
-  const [plotVillage, setPlotVillage] = useState('Ribda');
+  const [plotVillage, setPlotVillage] = useState('Baramati');
   const [workType, setWorkType] = useState('Cotton stubble rotavation');
   const [deliveryRequired, setDeliveryRequired] = useState(true);
   const [farmerNotes, setFarmerNotes] = useState('');

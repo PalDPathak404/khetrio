@@ -138,23 +138,26 @@ const LOCATION_RULES: readonly {
   presetId: string;
   keywords: readonly string[];
 }[] = [
-  { presetId: 'ribda', keywords: ['ribda', 'रीबड़ा', 'रिबडा', 'રીબડા'] },
-  { presetId: 'shapar', keywords: ['shapar', 'शापर', 'શાપર'] },
-  { presetId: 'gondal', keywords: ['gondal', 'गोंडल', 'ગોંડલ', 'ગોંદલ'] },
-  { presetId: 'rajkot', keywords: ['rajkot', 'राजकोट', 'રાજકોટ'] },
-  { presetId: 'jasdan', keywords: ['jasdan', 'जसदण', 'જસદણ'] },
-  { presetId: 'atkot', keywords: ['atkot', 'आटकोट', 'આટકોટ'] },
-  { presetId: 'kalol', keywords: ['kalol', 'कलोल', 'કલોલ'] },
+  { presetId: 'pune', keywords: ['pune', 'baramati', 'पुणे', 'बारामती', 'पुणे'] },
+  { presetId: 'nashik', keywords: ['nashik', 'niphad', 'नाशिक', 'निफाड', 'नासिक'] },
+  { presetId: 'indore', keywords: ['indore', 'dewas', 'इंदौर', 'देवास', 'इंदूर'] },
+  { presetId: 'rajkot', keywords: ['rajkot', 'ribda', 'shapar', 'gondal', 'jasdan', 'राजकोट', 'રાજકોટ', 'ગોંડલ'] },
+  { presetId: 'ludhiana', keywords: ['ludhiana', 'khanna', 'लुधियाना', 'खन्ना'] },
+  { presetId: 'jaipur', keywords: ['jaipur', 'chomu', 'जयपुर', 'चौमू'] },
+  { presetId: 'nagpur', keywords: ['nagpur', 'wardha', 'नागपूर', 'वर्धा', 'नागपुर'] },
+  { presetId: 'karnal', keywords: ['karnal', 'करनाल'] },
+  { presetId: 'coimbatore', keywords: ['coimbatore', 'pollachi', 'कोयंबटूर', 'पोल्लाची'] },
+  { presetId: 'vadodara', keywords: ['vadodara', 'padra', 'बड़ौदा', 'वडोदरा', 'વડોદરા', 'પાદરા'] },
 ] as const;
 
 export const VOICE_SAMPLE_PHRASES: readonly {
   id: 'rotavation' | 'tractor' | 'seed_drill' | 'harvest';
   phrase: string;
 }[] = [
-  { id: 'rotavation', phrase: 'Rotavator under 1000 near Ribda' },
-  { id: 'tractor', phrase: 'गोंडल में 900 रुपये से कम ट्रैक्टर चाहिए' },
-  { id: 'seed_drill', phrase: 'शापर जवळ पेरणी यंत्र पाहिजे' },
-  { id: 'harvest', phrase: 'Harvester near Gondal under 1200' },
+  { id: 'rotavation', phrase: 'Rotavator under 1100 near Baramati' },
+  { id: 'tractor', phrase: 'इंदौर के पास 900 रुपये से कम सीड ड्रिल चाहिए' },
+  { id: 'seed_drill', phrase: 'निफाड जवळ फवारणी यंत्र पाहिजे' },
+  { id: 'harvest', phrase: 'Harvester near Ludhiana under 2500' },
 ] as const;
 
 function extractBudgetInr(normalized: string): number | null {

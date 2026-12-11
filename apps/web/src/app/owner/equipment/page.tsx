@@ -82,7 +82,7 @@ export default function OwnerEquipmentPage() {
   const [condition, setCondition] = useState<EquipmentCondition>('good');
   const [hourlyRateInr, setHourlyRateInr] = useState('900');
   const [deliveryFeeInr, setDeliveryFeeInr] = useState('200');
-  const [presetId, setPresetId] = useState('shapar');
+  const [presetId, setPresetId] = useState('pune');
   const [operatorIncluded, setOperatorIncluded] = useState(true);
   const [fuelIncluded, setFuelIncluded] = useState(true);
 

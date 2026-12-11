@@ -309,7 +309,7 @@ export default function MobileOnboardingScreen() {
             <TextInput
               value={village}
               onChangeText={setVillage}
-              placeholder="Ribda"
+              placeholder="e.g. Baramati, Niphad, Dewas"
               placeholderTextColor={colors.sage600}
               style={styles.input}
             />
@@ -318,7 +318,7 @@ export default function MobileOnboardingScreen() {
             <TextInput
               value={taluka}
               onChangeText={setTaluka}
-              placeholder="Gondal"
+              placeholder="e.g. Pune, Nashik, Indore"
               placeholderTextColor={colors.sage600}
               style={styles.input}
             />

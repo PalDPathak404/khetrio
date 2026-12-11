@@ -9,8 +9,9 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import {
+  DEMO_EQUIPMENT_CATALOG,
   formatPaiseToInr,
   t,
   type EquipmentListingItem,
@@ -18,7 +19,12 @@ import {
 import { colors, spacing, touchTargets } from '@khetrio/ui-tokens';
 import { useAuth } from '../../src/context/AuthContext';
 import {
+  getCachedEquipmentById,
+  rememberEquipmentResults,
+} from '../../src/lib/equipment-cache';
+import {
   fetchMobileSavedEquipmentIds,
+  subscribeMobileSavedIds,
   toggleMobileSavedEquipmentId,
 } from '../../src/lib/saved-equipment';
 import { getSupabaseClient } from '../../src/lib/supabase';
@@ -30,33 +36,79 @@ export default function SavedTabScreen() {
   const [savedIds, setSavedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const loadSaved = useCallback(async () => {
-    setLoading(true);
-    const { ids, authenticated } = await fetchMobileSavedEquipmentIds();
-    setSavedIds(ids);
-
-    if (!authenticated || ids.length === 0) {
+  const hydrateSavedItems = useCallback(async (ids: string[]) => {
+    if (ids.length === 0) {
       setSavedItems([]);
       setLoading(false);
       return;
     }
 
+    const byId = new Map<string, EquipmentListingItem>();
+
+    // 1. Hydrate immediately from in-memory equipment cache and demo catalog
+    for (const id of ids) {
+      const cached = getCachedEquipmentById(id);
+      if (cached) {
+        byId.set(id, {
+          ...cached,
+          distance_km: (cached as EquipmentListingItem).distance_km ?? 0,
+          is_available_for_window: null,
+        });
+      } else {
+        const demoMatch = DEMO_EQUIPMENT_CATALOG.find((item) => item.id === id);
+        if (demoMatch) byId.set(id, demoMatch);
+      }
+    }
+
+    // 2. Fetch fresh records from Supabase for any IDs available online
     const supabase = getSupabaseClient();
-    if (!supabase) {
-      setSavedItems([]);
-      setLoading(false);
-      return;
+    if (supabase) {
+      try {
+        const { data } = await supabase.from('equipment').select('*').in('id', ids);
+        const rows = (data ?? []) as EquipmentListingItem[];
+        rememberEquipmentResults(rows);
+        for (const eq of rows) {
+          byId.set(eq.id, {
+            ...eq,
+            distance_km: eq.distance_km ?? 0,
+            is_available_for_window: null,
+          });
+        }
+      } catch {
+        // Keep cached/fallback records if offline
+      }
     }
 
-    const { data } = await supabase.from('equipment').select('*').in('id', ids);
-    const mapped: EquipmentListingItem[] = ((data ?? []) as EquipmentListingItem[]).map((eq) => ({
-      ...eq,
-      distance_km: eq.distance_km ?? 0,
-      is_available_for_window: null,
-    }));
-    setSavedItems(mapped);
+    const ordered = ids
+      .map((id) => byId.get(id))
+      .filter((item): item is EquipmentListingItem => Boolean(item));
+
+    setSavedItems(ordered);
     setLoading(false);
   }, []);
+
+  const loadSaved = useCallback(async () => {
+    setLoading(true);
+    const { ids } = await fetchMobileSavedEquipmentIds();
+    setSavedIds(ids);
+    await hydrateSavedItems(ids);
+  }, [hydrateSavedItems]);
+
+  // Refetch every time user switches back to the Saved tab
+  useFocusEffect(
+    useCallback(() => {
+      void loadSaved();
+    }, [loadSaved])
+  );
+
+  // Also react immediately whenever Save/Unsave happens on any screen
+  useEffect(() => {
+    const unsubscribe = subscribeMobileSavedIds((nextIds) => {
+      setSavedIds(nextIds);
+      void hydrateSavedItems(nextIds);
+    });
+    return unsubscribe;
+  }, [hydrateSavedItems]);
 
   useEffect(() => {
     void loadSaved();
@@ -85,26 +137,14 @@ export default function SavedTabScreen() {
           </Text>
         </View>
 
-        {!configured ? (
+        {!configured && (
           <View style={styles.warningCard}>
             <Text style={styles.warningTitle}>{t(lang, 'supabaseNotConfiguredTitle')}</Text>
             <Text style={styles.warningBody}>{t(lang, 'supabaseNotConfiguredBody')}</Text>
           </View>
-        ) : !user ? (
-          <View style={styles.emptyCard}>
-            <View style={styles.emptyIconCircle}>
-              <Ionicons name="lock-closed-outline" size={30} color={colors.forest700} />
-            </View>
-            <Text style={styles.emptyTitle}>{t(lang, 'signIn')}</Text>
-            <Text style={styles.emptyText}>{t(lang, 'authRequiredNotice')}</Text>
-            <Pressable
-              onPress={() => router.push('/login')}
-              style={styles.emptyPrimaryBtn}
-            >
-              <Text style={styles.primaryButtonText}>{t(lang, 'signIn')}</Text>
-            </Pressable>
-          </View>
-        ) : loading ? (
+        )}
+
+        {loading ? (
           <View style={styles.loadingBox}>
             <ActivityIndicator size="large" color={colors.forest700} />
             <Text style={styles.captionText}>{t(lang, 'searchLoading')}</Text>
@@ -129,7 +169,7 @@ export default function SavedTabScreen() {
                 style={({ pressed }) => [styles.emptySecondaryBtn, pressed && styles.pressedScale]}
               >
                 <Ionicons name="map-outline" size={18} color={colors.forest900} />
-                <Text style={styles.secondaryButtonText}>View Nearby Map</Text>
+                <Text style={styles.secondaryButtonText}>View Live Map</Text>
               </Pressable>
             </View>
           </View>
@@ -140,7 +180,7 @@ export default function SavedTabScreen() {
                 <View style={styles.leftCol}>
                   <Text style={styles.cardTitle}>{item.title}</Text>
                   <Text style={styles.captionText}>
-                    {item.village}, {item.taluka}
+                    {item.village}, {item.taluka}, {item.district}
                   </Text>
                 </View>
                 <Pressable
@@ -154,8 +194,16 @@ export default function SavedTabScreen() {
               </View>
 
               <Text style={styles.priceText}>
-                {formatPaiseToInr(item.hourly_rate_paise)}
-                <Text style={styles.priceUnit}>{t(lang, 'perHour')}</Text>
+                {formatPaiseToInr(
+                  item.hourly_rate_paise ?? item.per_acre_rate_paise ?? item.daily_rate_paise
+                )}
+                <Text style={styles.priceUnit}>
+                  {item.hourly_rate_paise
+                    ? t(lang, 'perHour')
+                    : item.per_acre_rate_paise
+                      ? t(lang, 'perAcre')
+                      : t(lang, 'perDay')}
+                </Text>
               </Text>
 
               <View style={styles.actionRow}>

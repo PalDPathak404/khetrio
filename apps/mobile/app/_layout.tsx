@@ -135,7 +135,7 @@ function RootNavigator() {
           <Animated.View style={[styles.splashCenter, { transform: [{ scale: scaleAnim }] }]}>
             <Image source={SPLASH_CREST} style={styles.splashCrest} resizeMode="contain" />
             <Text style={styles.splashWordmark}>Khetrio</Text>
-            <Text style={styles.splashTagline}>Gujarat&apos;s Farm Machinery Network</Text>
+            <Text style={styles.splashTagline}>India&apos;s Farm Operations Network</Text>
           </Animated.View>
         </Animated.View>
       )}

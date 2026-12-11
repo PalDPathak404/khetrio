@@ -160,8 +160,8 @@ export default async function DownloadAndroidPage() {
           <Mic className="w-6 h-6" style={{ color: colors.forest700 }} aria-hidden="true" />
           <h2 className="text-lg font-semibold">56dp Voice Discovery</h2>
           <p className="text-base" style={{ color: colors.sage600 }}>
-            Speak in Gujarati, Hindi, or English to filter nearby tractors, rotavators, seed drills,
-            and harvesters.
+            Speak in English, Hindi, Marathi, or Gujarati to filter nearby tractors, rotavators,
+            seed drills, and harvesters.
           </p>
         </article>
         <article
@@ -234,7 +234,7 @@ export default async function DownloadAndroidPage() {
             </div>
             <div className="flex items-center justify-between gap-2">
               <dt style={{ color: colors.sage600 }}>Languages</dt>
-              <dd className="font-semibold">ગુજરાતી · हिन्दी · English</dd>
+              <dd className="font-semibold">English · हिन्दी · मराठी · ગુજરાતી</dd>
             </div>
           </dl>
           <p className="text-sm flex items-center gap-1.5 pt-1" style={{ color: colors.statusSuccess }}>

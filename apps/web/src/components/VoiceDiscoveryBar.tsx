@@ -135,7 +135,7 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
             {t(lang, 'voiceSearchTitle')}
           </h2>
           <p className="text-xs mt-0.5" style={{ color: colors.sage600 }}>
-            English · हिन्दी · मराठी · ગુજરાતી — try &ldquo;Rotavator under 1000 near Ribda&rdquo;
+            English · हिन्दी · मराठी · ગુજરાતી — try &ldquo;Rotavator under 1100 near Baramati&rdquo;
           </p>
         </div>
         <button
@@ -163,7 +163,7 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
               runParse(transcript);
             }
           }}
-          placeholder="Rotavator under 1000 near Ribda / शापर जवळ सीड ड्रिल / गोंडल के पास ट्रैक्टर"
+          placeholder="Rotavator under 1100 near Baramati / निफाड जवळ स्प्रेयर / इंदौर के पास सीड ड्रिल"
           aria-label={t(lang, 'voiceSearchTitle')}
           className="min-h-[44px] flex-1 min-w-[220px] rounded-lg border px-3.5 py-2 text-base"
           style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}

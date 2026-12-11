@@ -11,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import {
   findRescueAlternatives,
   formatPaiseToInr,
@@ -29,6 +29,7 @@ import { useAuth } from '../../src/context/AuthContext';
 import {
   readMobileOfflineDrafts,
   removeMobileOfflineDraft,
+  subscribeMobileOfflineDrafts,
 } from '../../src/lib/offline-drafts';
 import { getSupabaseClient } from '../../src/lib/supabase';
 
@@ -109,6 +110,19 @@ export default function BookingsTabScreen() {
 
     setLoading(false);
   }, [user]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadBookings();
+    }, [loadBookings])
+  );
+
+  useEffect(() => {
+    const unsubscribe = subscribeMobileOfflineDrafts((nextDrafts) => {
+      setDrafts(nextDrafts);
+    });
+    return unsubscribe;
+  }, []);
 
   useEffect(() => {
     void loadBookings();
@@ -197,9 +211,11 @@ export default function BookingsTabScreen() {
           <View style={styles.headerCol}>
             <Text style={styles.screenTitle}>{t(lang, 'myBookingsTitle')}</Text>
             <Text style={styles.screenSub}>
-              {bookings.length === 0
-                ? 'Track active rental passes & requests'
-                : `${bookings.length} ${bookings.length === 1 ? 'booking' : 'bookings'}`}
+              {drafts.length > 0 && bookings.length === 0
+                ? `${drafts.length} offline ${drafts.length === 1 ? 'draft' : 'drafts'} ready to sync`
+                : bookings.length === 0
+                  ? 'Track active rental passes & requests'
+                  : `${bookings.length} ${bookings.length === 1 ? 'booking' : 'bookings'}${drafts.length > 0 ? ` · ${drafts.length} offline` : ''}`}
             </Text>
           </View>
           <Pressable
@@ -292,7 +308,7 @@ export default function BookingsTabScreen() {
             <ActivityIndicator size="large" color={colors.forest700} />
             <Text style={styles.captionText}>{t(lang, 'searchLoading')}</Text>
           </View>
-        ) : bookings.length === 0 ? (
+        ) : bookings.length === 0 && drafts.length === 0 ? (
           <View style={styles.emptyCard}>
             <View style={styles.emptyIconCircle}>
               <Ionicons name="calendar-outline" size={30} color={colors.forest700} />

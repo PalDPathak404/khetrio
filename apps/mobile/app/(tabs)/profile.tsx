@@ -176,7 +176,7 @@ export default function ProfileOwnerTabScreen() {
               </Text>
               <Text style={styles.heroSub} numberOfLines={2}>
                 {profile
-                  ? `${roleLabel} · ${[profile.village, profile.district].filter(Boolean).join(', ') || 'Gujarat'}`
+                  ? `${roleLabel} · ${[profile.village, profile.district].filter(Boolean).join(', ') || 'India'}`
                   : user?.email
                     ? `${user.email} · Complete your village setup`
                     : 'Sign in to book machinery, save favorites, or list your fleet.'}
@@ -267,7 +267,7 @@ export default function ProfileOwnerTabScreen() {
                 <Text style={styles.menuTitle}>Village &amp; Contact Profile</Text>
                 <Text style={styles.menuSub}>
                   {profile?.village
-                    ? `${profile.village}, ${profile.taluka ?? profile.district ?? 'Gujarat'}`
+                    ? `${profile.village}, ${profile.taluka ?? profile.district ?? 'India'}`
                     : 'Add village, taluka & phone for bookings'}
                 </Text>
               </View>

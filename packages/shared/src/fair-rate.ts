@@ -116,7 +116,7 @@ export function computeFairRateComparison(
     peerMedianPaise = median(sameCategoryPeers);
     peerCount = sameCategoryPeers.length;
     districtScope =
-      sameDistrictPeers.length >= 2 ? `${equipment.district} district` : 'Gujarat catalog';
+      sameDistrictPeers.length >= 2 ? `${equipment.district} district` : 'India catalog';
     disclaimer = `Indicative comparison against ${peerCount} peer listings in ${districtScope}. Owners set their own rates.`;
   } else {
     const fallbackHourly = REGIONAL_HOURLY_BENCHMARK_PAISE[equipment.category];

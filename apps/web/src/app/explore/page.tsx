@@ -18,9 +18,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DEMO_EQUIPMENT_CATALOG,
   FARMWORK_OPERATIONS,
   GUJARAT_LOCATION_PRESETS,
+  INDIA_HUB_COORDINATES,
   buildIndiaTimeRange,
+  calculateHaversineKm,
   computeFairRateComparison,
   computeOwnerReliability,
   formatPaiseToInr,
@@ -123,7 +126,7 @@ export default function ExplorePage() {
   const configured = isSupabaseConfigured();
   const [lang, setLang] = useState<PreferredLanguage>('en');
   const [userId, setUserId] = useState<string | null>(null);
-  const [presetId, setPresetId] = useState<string>('ribda');
+  const [presetId, setPresetId] = useState<string>('pune');
   const [radiusKm, setRadiusKm] = useState<number>(25);
   const [dateStr, setDateStr] = useState(() => getIndiaDateInputValue(1));
   const [startTime, setStartTime] = useState('08:00');
@@ -137,6 +140,7 @@ export default function ExplorePage() {
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [gpsBusy, setGpsBusy] = useState(false);
   const [items, setItems] = useState<EquipmentListingItem[]>([]);
+  const [allCatalogItems, setAllCatalogItems] = useState<EquipmentListingItem[]>([]);
   const [liveReviews, setLiveReviews] = useState<Array<{ reviewee_id: string; rating: number }>>([]);
   const [liveBookings, setLiveBookings] = useState<Array<{ owner_id: string; status: BookingStatus }>>([]);
   const [savedIds, setSavedIds] = useState<string[]>([]);
@@ -244,7 +248,18 @@ export default function ExplorePage() {
 
     const supabase = createClient();
     if (!supabase) {
-      setItems([]);
+      const demoMapped = DEMO_EQUIPMENT_CATALOG.map((eq) => {
+        const pt =
+          typeof eq.lat === 'number' && typeof eq.lng === 'number'
+            ? { lat: eq.lat, lng: eq.lng }
+            : INDIA_HUB_COORDINATES[eq.village.toLowerCase()] ?? selectedPreset;
+        return {
+          ...eq,
+          distance_km: calculateHaversineKm(selectedPreset.lat, selectedPreset.lng, pt.lat, pt.lng),
+        };
+      }).sort((a, b) => a.distance_km - b.distance_km);
+      setAllCatalogItems(demoMapped);
+      setItems(demoMapped.filter((eq) => eq.distance_km <= radiusKm));
       setLiveReviews([]);
       setLiveBookings([]);
       setLoading(false);
@@ -257,15 +272,53 @@ export default function ExplorePage() {
     setError(null);
 
     (async () => {
-      const { data, error: rpcError } = await supabase.rpc('search_nearby_equipment', {
-        p_lat: selectedPreset.lat,
-        p_lng: selectedPreset.lng,
-        p_radius_km: radiusKm,
-        p_category: category === 'all' ? null : category,
-        p_requested_range: requestedTimeRange,
-      });
+      let catalogQuery = supabase.from('equipment').select('*').eq('is_active', true).limit(100);
+      if (category !== 'all') {
+        catalogQuery = catalogQuery.eq('category', category);
+      }
+
+      const [{ data, error: rpcError }, { data: allRows }] = await Promise.all([
+        supabase.rpc('search_nearby_equipment', {
+          p_lat: selectedPreset.lat,
+          p_lng: selectedPreset.lng,
+          p_radius_km: radiusKm,
+          p_category: category === 'all' ? null : category,
+          p_requested_range: requestedTimeRange,
+        }),
+        catalogQuery,
+      ]);
 
       if (!active) return;
+
+      const mappedCatalog = ((allRows as EquipmentListingItem[] | null) ?? [])
+        .map((eq) => {
+          const candidates = [
+            eq.village?.trim().toLowerCase(),
+            eq.taluka?.trim().toLowerCase(),
+            eq.district?.trim().toLowerCase(),
+          ].filter(Boolean) as string[];
+          const matchedHub = candidates
+            .map((key) => INDIA_HUB_COORDINATES[key])
+            .find((pt) => Boolean(pt));
+          const pt =
+            typeof eq.lat === 'number' && typeof eq.lng === 'number'
+              ? { lat: eq.lat, lng: eq.lng }
+              : matchedHub ?? selectedPreset;
+          return {
+            ...eq,
+            lat: pt.lat,
+            lng: pt.lng,
+            distance_km: calculateHaversineKm(
+              selectedPreset.lat,
+              selectedPreset.lng,
+              pt.lat,
+              pt.lng
+            ),
+            is_available_for_window: eq.is_available_for_window ?? true,
+          };
+        })
+        .sort((a, b) => a.distance_km - b.distance_km);
+      setAllCatalogItems(mappedCatalog);
 
       if (rpcError) {
         setError(rpcError.message);
@@ -476,7 +529,7 @@ export default function ExplorePage() {
             >
               {GUJARAT_LOCATION_PRESETS.map((preset) => (
                 <option key={preset.id} value={preset.id}>
-                  {preset.village} ({preset.taluka})
+                  {preset.village}, {preset.district} ({preset.state})
                 </option>
               ))}
             </select>
@@ -885,41 +938,13 @@ export default function ExplorePage() {
             />
           ))}
         </div>
-      ) : filteredItems.length === 0 ? (
-        <section
-          className="rounded-xl border p-8 text-center space-y-4"
-          style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
-        >
-          <p className="text-lg font-medium">{t(lang, 'noEquipmentFound')}</p>
-          <div className="flex flex-wrap justify-center gap-3">
-            {maxBudgetInr !== null && (
-              <button
-                type="button"
-                onClick={() => setMaxBudgetInr(null)}
-                className="min-h-[44px] rounded-lg border px-4 py-2 text-sm font-bold"
-                style={{ borderColor: colors.forest700, color: colors.forest900 }}
-              >
-                {t(lang, 'anyBudget')}
-              </button>
-            )}
-            {radiusKm < 50 && (
-              <button
-                type="button"
-                onClick={() => setRadiusKm(50)}
-                className="min-h-[44px] rounded-lg px-5 py-2 text-sm font-bold"
-                style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
-              >
-                {t(lang, 'expandRadius')}
-              </button>
-            )}
-          </div>
-        </section>
       ) : viewMode === 'radar' ? (
         <VillageRadarMap
           lang={lang}
           center={selectedPreset}
           radiusKm={radiusKm}
           items={filteredItems}
+          allItems={allCatalogItems}
           dateStr={dateStr}
           startTime={startTime}
           endTime={endTime}
@@ -927,6 +952,62 @@ export default function ExplorePage() {
           gpsBusy={gpsBusy}
           onUseGps={handleUseGps}
         />
+      ) : filteredItems.length === 0 ? (
+        <div className="space-y-4">
+          <section
+            className="rounded-xl border p-6 text-center space-y-4"
+            style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+          >
+            <p className="text-lg font-medium">{t(lang, 'noEquipmentFound')}</p>
+            <p className="text-sm" style={{ color: colors.sage600 }}>
+              Zoom out on the live map below or tap All India to view machinery across other regions.
+            </p>
+            <div className="flex flex-wrap justify-center gap-3">
+              {maxBudgetInr !== null && (
+                <button
+                  type="button"
+                  onClick={() => setMaxBudgetInr(null)}
+                  className="min-h-[44px] rounded-lg border px-4 py-2 text-sm font-bold"
+                  style={{ borderColor: colors.forest700, color: colors.forest900 }}
+                >
+                  {t(lang, 'anyBudget')}
+                </button>
+              )}
+              {radiusKm < 50 && (
+                <button
+                  type="button"
+                  onClick={() => setRadiusKm(50)}
+                  className="min-h-[44px] rounded-lg px-5 py-2 text-sm font-bold"
+                  style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                >
+                  {t(lang, 'expandRadius')}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setViewMode('radar')}
+                className="min-h-[44px] rounded-lg border px-4 py-2 text-sm font-bold"
+                style={{ borderColor: colors.forest700, color: colors.forest900 }}
+              >
+                {t(lang, 'viewRadarMap')}
+              </button>
+            </div>
+          </section>
+
+          <VillageRadarMap
+            lang={lang}
+            center={selectedPreset}
+            radiusKm={radiusKm}
+            items={filteredItems}
+            allItems={allCatalogItems}
+            dateStr={dateStr}
+            startTime={startTime}
+            endTime={endTime}
+            gpsActive={Boolean(gpsCoords)}
+            gpsBusy={gpsBusy}
+            onUseGps={handleUseGps}
+          />
+        </div>
       ) : (
         <section className="grid gap-5 md:grid-cols-2">
           {filteredItems.map((item) => {

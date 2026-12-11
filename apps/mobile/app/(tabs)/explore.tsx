@@ -11,14 +11,15 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   ExpoSpeechRecognitionModule,
   useSpeechRecognitionEvent,
 } from 'expo-speech-recognition';
 import {
+  DEMO_EQUIPMENT_CATALOG,
   FARMWORK_OPERATIONS,
-  GUJARAT_LOCATION_PRESETS,
+  INDIA_LOCATION_PRESETS,
   buildIndiaTimeRange,
   computeFairRateComparison,
   formatPaiseToInr,
@@ -43,6 +44,7 @@ import {
 } from '../../src/lib/geo';
 import {
   fetchMobileSavedEquipmentIds,
+  subscribeMobileSavedIds,
   toggleMobileSavedEquipmentId,
 } from '../../src/lib/saved-equipment';
 import { rememberEquipmentResults } from '../../src/lib/equipment-cache';
@@ -68,7 +70,7 @@ export default function ExploreTabScreen() {
   const [viewMode, setViewMode] = useState<'list' | 'map'>(
     params.view === 'map' ? 'map' : 'list'
   );
-  const [presetId, setPresetId] = useState('ribda');
+  const [presetId, setPresetId] = useState('pune');
   const [gpsCoords, setGpsCoords] = useState<GeoPoint | null>(null);
   const [gpsLabel, setGpsLabel] = useState<string | null>(null);
   const [gpsLoading, setGpsLoading] = useState(false);
@@ -91,7 +93,9 @@ export default function ExploreTabScreen() {
 
   // Results & saved
   const [results, setResults] = useState<EquipmentListingItem[]>([]);
+  const [allCatalogItems, setAllCatalogItems] = useState<EquipmentListingItem[]>([]);
   const [savedIds, setSavedIds] = useState<string[]>([]);
+  const [saveToast, setSaveToast] = useState<string | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -100,7 +104,7 @@ export default function ExploreTabScreen() {
   const selectedEnd = '11:00';
 
   const activePreset = useMemo(
-    () => GUJARAT_LOCATION_PRESETS.find((p) => p.id === presetId) ?? GUJARAT_LOCATION_PRESETS[0]!,
+    () => INDIA_LOCATION_PRESETS.find((p) => p.id === presetId) ?? INDIA_LOCATION_PRESETS[0]!,
     [presetId]
   );
 
@@ -127,12 +131,15 @@ export default function ExploreTabScreen() {
     }
   }, [params.work]);
 
+  useFocusEffect(
+    useCallback(() => {
+      void fetchMobileSavedEquipmentIds().then(({ ids }) => setSavedIds(ids));
+    }, [])
+  );
+
   useEffect(() => {
-    if (!user) {
-      setSavedIds([]);
-      return;
-    }
     void fetchMobileSavedEquipmentIds().then(({ ids }) => setSavedIds(ids));
+    return subscribeMobileSavedIds((nextIds) => setSavedIds(nextIds));
   }, [user]);
 
   // Subtle listening pulse animation on the 56dp mic button
@@ -332,18 +339,51 @@ export default function ExploreTabScreen() {
     const requestedRange = buildIndiaTimeRange(selectedDate, selectedStart, selectedEnd);
 
     if (!supabase) {
-      setResults([]);
+      const demoMapped = DEMO_EQUIPMENT_CATALOG.map((eq) => {
+        const pt = resolveEquipmentMapPoint(eq, searchCenter);
+        return {
+          ...eq,
+          distance_km: haversineDistanceKm(searchCenter, pt),
+          is_available_for_window: true,
+        };
+      }).sort((a, b) => a.distance_km - b.distance_km);
+      rememberEquipmentResults(demoMapped);
+      setAllCatalogItems(demoMapped);
+      setResults(demoMapped.filter((eq) => eq.distance_km <= radiusKm));
       setLoading(false);
       return;
     }
 
-    const { data, error } = await supabase.rpc('search_nearby_equipment', {
-      p_lat: searchCenter.lat,
-      p_lng: searchCenter.lng,
-      p_radius_km: radiusKm,
-      p_category: category,
-      p_requested_range: requestedRange,
-    });
+    let catalogQuery = supabase.from('equipment').select('*').eq('is_active', true).limit(100);
+    if (category) {
+      catalogQuery = catalogQuery.eq('category', category);
+    }
+
+    const [{ data, error }, { data: catalogRows, error: catalogError }] = await Promise.all([
+      supabase.rpc('search_nearby_equipment', {
+        p_lat: searchCenter.lat,
+        p_lng: searchCenter.lng,
+        p_radius_km: radiusKm,
+        p_category: category,
+        p_requested_range: requestedRange,
+      }),
+      catalogQuery,
+    ]);
+
+    const mappedAll = ((catalogRows as EquipmentListingItem[] | null) ?? [])
+      .map((eq) => {
+        const pt = resolveEquipmentMapPoint(eq, searchCenter);
+        return {
+          ...eq,
+          lat: pt.lat,
+          lng: pt.lng,
+          distance_km: haversineDistanceKm(searchCenter, pt),
+          is_available_for_window: eq.is_available_for_window ?? true,
+        };
+      })
+      .sort((a, b) => a.distance_km - b.distance_km);
+    rememberEquipmentResults(mappedAll);
+    setAllCatalogItems(mappedAll);
 
     if (!error && Array.isArray(data)) {
       const typed = data as EquipmentListingItem[];
@@ -353,29 +393,11 @@ export default function ExploreTabScreen() {
       return;
     }
 
-    // Graceful fallback for guest/unauthenticated browsing: read public active equipment directly
-    let query = supabase.from('equipment').select('*').eq('is_active', true).limit(50);
-    if (category) {
-      query = query.eq('category', category);
-    }
-    const { data: fallbackData, error: fallbackError } = await query;
-
-    if (fallbackError) {
-      setSearchError(error?.message ?? fallbackError.message);
+    if (catalogError) {
+      setSearchError(error?.message ?? catalogError.message);
       setResults([]);
     } else {
-      const mapped = ((fallbackData as EquipmentListingItem[] | null) ?? [])
-        .map((eq) => {
-          const pt = resolveEquipmentMapPoint(eq, searchCenter);
-          return {
-            ...eq,
-            distance_km: haversineDistanceKm(searchCenter, pt),
-            is_available_for_window: true,
-          };
-        })
-        .sort((a, b) => a.distance_km - b.distance_km);
-      rememberEquipmentResults(mapped);
-      setResults(mapped);
+      setResults(mappedAll.filter((eq) => eq.distance_km <= radiusKm));
     }
     setLoading(false);
   }, [searchCenter, radiusKm, category, selectedDate]);
@@ -409,19 +431,17 @@ export default function ExploreTabScreen() {
   }, [results, keywordFilter, maxBudgetInr]);
 
   const handleToggleSave = async (equipmentId: string) => {
-    if (!user) {
-      router.push('/login');
-      return;
-    }
     const isSaved = savedIds.includes(equipmentId);
+    // Instant optimistic UI update so tapping Save ALWAYS gives immediate feedback
+    const optimisticIds = isSaved
+      ? savedIds.filter((id) => id !== equipmentId)
+      : [equipmentId, ...savedIds];
+    setSavedIds(optimisticIds);
+    setSaveToast(isSaved ? 'Removed from Saved' : 'Saved to Saved tab');
+    setTimeout(() => setSaveToast(null), 2000);
+
     const res = await toggleMobileSavedEquipmentId(equipmentId, isSaved, savedIds);
-    if (res.requiresAuth) {
-      router.push('/login');
-      return;
-    }
-    if (!res.error) {
-      setSavedIds(res.ids);
-    }
+    setSavedIds(res.ids);
   };
 
   return (
@@ -607,13 +627,13 @@ export default function ExploreTabScreen() {
 
         {gpsError && <Text style={styles.gpsErrorText}>{gpsError}</Text>}
 
-        {/* Village / Taluka Presets */}
+        {/* Pan-India Hub Presets */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.horizontalRow}
         >
-          {GUJARAT_LOCATION_PRESETS.map((preset) => {
+          {INDIA_LOCATION_PRESETS.map((preset) => {
             const active = !gpsCoords && preset.id === presetId;
             return (
               <Pressable
@@ -627,7 +647,7 @@ export default function ExploreTabScreen() {
                 style={[styles.filterChip, active && styles.filterChipActive]}
               >
                 <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
-                  {preset.village}
+                  {preset.village}, {preset.district}
                 </Text>
               </Pressable>
             );
@@ -706,8 +726,14 @@ export default function ExploreTabScreen() {
         )}
 
         {searchError && <Text style={styles.errorText}>{searchError}</Text>}
+        {saveToast && (
+          <View style={styles.saveToastBanner}>
+            <Ionicons name="bookmark" size={15} color={colors.forest900} />
+            <Text style={styles.saveToastText}>{saveToast}</Text>
+          </View>
+        )}
 
-        {/* Live Map View OR Equipment List View */}
+        {/* Live Map View OR Equipment List View (always keeps live map visible on 0 nearby results) */}
         {loading ? (
           <View style={styles.loadingBox}>
             <ActivityIndicator size="large" color={colors.forest700} />
@@ -719,34 +745,45 @@ export default function ExploreTabScreen() {
             isGpsActive={Boolean(gpsCoords)}
             radiusKm={radiusKm}
             items={visibleResults}
+            allItems={allCatalogItems}
             lang={lang}
             onPressGps={() => void handleUseMyGps()}
             onSelectViewDetails={(id) => router.push(`/equipment/${id}`)}
             onSelectBookNow={(id) => router.push(`/book/${id}`)}
           />
         ) : visibleResults.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <View style={styles.emptyIconCircle}>
-              <Ionicons name="search-outline" size={28} color={colors.forest700} />
-            </View>
-            <Text style={styles.emptyTitle}>{t(lang, 'noEquipmentFound')}</Text>
-            <Text style={styles.emptyBody}>
-              Try widening your search radius to 50 km or clearing active filters.
-            </Text>
-            <View style={styles.actionRow}>
-              <Pressable
-                onPress={() => {
-                  setRadiusKm(50);
-                  setWorkId(null);
-                  setCategory(null);
-                  setMaxBudgetInr(null);
-                  setKeywordFilter('');
-                  setVoiceText('');
-                }}
-                style={styles.primaryButton}
-              >
-                <Text style={styles.primaryButtonText}>{t(lang, 'expandRadius')}</Text>
-              </Pressable>
+          <View style={styles.resultsList}>
+            <NearbyMachineryMap
+              center={searchCenter}
+              isGpsActive={Boolean(gpsCoords)}
+              radiusKm={radiusKm}
+              items={visibleResults}
+              allItems={allCatalogItems}
+              lang={lang}
+              onPressGps={() => void handleUseMyGps()}
+              onSelectViewDetails={(id) => router.push(`/equipment/${id}`)}
+              onSelectBookNow={(id) => router.push(`/book/${id}`)}
+            />
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyTitle}>{t(lang, 'noEquipmentFound')}</Text>
+              <Text style={styles.emptyBody}>
+                Zoom out on the map above or tap All India to view machinery across other regions, or widen your search radius.
+              </Text>
+              <View style={styles.actionRow}>
+                <Pressable
+                  onPress={() => {
+                    setRadiusKm(50);
+                    setWorkId(null);
+                    setCategory(null);
+                    setMaxBudgetInr(null);
+                    setKeywordFilter('');
+                    setVoiceText('');
+                  }}
+                  style={styles.primaryButton}
+                >
+                  <Text style={styles.primaryButtonText}>{t(lang, 'expandRadius')}</Text>
+                </Pressable>
+              </View>
             </View>
           </View>
         ) : (
@@ -1041,6 +1078,18 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     fontSize: 15,
   },
+  saveToastBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.gold100,
+    borderColor: colors.gold500,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  saveToastText: { color: colors.forest900, fontSize: 14, fontWeight: '700' },
   loadingBox: { paddingVertical: 40, alignItems: 'center', gap: 10 },
   loadingText: { color: colors.sage600, fontSize: 15, fontWeight: '600' },
   emptyCard: {

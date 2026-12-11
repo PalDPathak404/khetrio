@@ -1,5 +1,9 @@
 import * as Location from 'expo-location';
-import { GUJARAT_LOCATION_PRESETS, type EquipmentListingItem } from '@khetrio/shared';
+import {
+  INDIA_HUB_COORDINATES,
+  INDIA_LOCATION_PRESETS,
+  type EquipmentListingItem,
+} from '@khetrio/shared';
 
 export interface GeoPoint {
   lat: number;
@@ -11,38 +15,6 @@ export interface GpsResult {
   label: string | null;
   error: string | null;
 }
-
-/**
- * Curated Gujarat / Saurashtra village & taluka coordinate directory so every
- * equipment record plots accurately on the live map even when PostGIS returns
- * distance_km without raw point columns.
- */
-const VILLAGE_COORDINATES: Record<string, GeoPoint> = {
-  ribda: { lat: 22.1194, lng: 70.7939 },
-  gondal: { lat: 21.9612, lng: 70.7932 },
-  rajkot: { lat: 22.3039, lng: 70.8022 },
-  jetpur: { lat: 21.7547, lng: 70.6236 },
-  jasdan: { lat: 22.0367, lng: 71.2069 },
-  dhoraji: { lat: 21.7336, lng: 70.4494 },
-  shapar: { lat: 22.1592, lng: 70.7931 },
-  'kotda sangani': { lat: 22.1264, lng: 70.9502 },
-  lodhika: { lat: 22.2016, lng: 70.6305 },
-  upleta: { lat: 21.7389, lng: 70.2817 },
-  virpur: { lat: 21.8492, lng: 70.6956 },
-  kagvad: { lat: 21.8058, lng: 70.6592 },
-  atkot: { lat: 22.0258, lng: 71.1325 },
-  paddhari: { lat: 22.4357, lng: 70.6061 },
-  morbi: { lat: 22.8173, lng: 70.8377 },
-  junagadh: { lat: 21.5222, lng: 70.4579 },
-  amreli: { lat: 21.6015, lng: 71.2204 },
-  jamnagar: { lat: 22.4707, lng: 70.0577 },
-  bhavnagar: { lat: 21.7645, lng: 72.1519 },
-  surendranagar: { lat: 22.7281, lng: 71.637 },
-  anand: { lat: 22.5645, lng: 72.9289 },
-  ahmedabad: { lat: 23.0225, lng: 72.5714 },
-  vadodara: { lat: 22.3072, lng: 73.1812 },
-  surat: { lat: 21.1702, lng: 72.8311 },
-};
 
 function hashString(input: string): number {
   let hash = 2166136261;
@@ -66,14 +38,25 @@ export function haversineDistanceKm(a: GeoPoint, b: GeoPoint): number {
 }
 
 /**
- * Resolve a reliable map coordinate for an equipment item:
- * 1. Matches village, taluka, or district against known Gujarat coordinates (with tiny deterministic offset so co-located machines never overlap).
- * 2. Otherwise places the pin at its exact reported distance_km along a deterministic bearing from the search origin.
+ * Resolve a reliable map coordinate for an equipment item across India:
+ * 1. Uses explicit lat/lng when present.
+ * 2. Matches village, taluka, or district against INDIA_HUB_COORDINATES / INDIA_LOCATION_PRESETS
+ *    (with a tiny deterministic offset so co-located machines stay individually clickable).
+ * 3. Otherwise places the pin at its reported distance_km along a deterministic bearing from origin.
  */
 export function resolveEquipmentMapPoint(
   item: EquipmentListingItem,
   origin: GeoPoint
 ): GeoPoint {
+  if (
+    typeof item.lat === 'number' &&
+    typeof item.lng === 'number' &&
+    Number.isFinite(item.lat) &&
+    Number.isFinite(item.lng)
+  ) {
+    return { lat: item.lat, lng: item.lng };
+  }
+
   const hash = hashString(item.id);
   const candidates = [
     item.village?.trim().toLowerCase(),
@@ -82,12 +65,14 @@ export function resolveEquipmentMapPoint(
   ].filter(Boolean) as string[];
 
   for (const key of candidates) {
-    const preset = GUJARAT_LOCATION_PRESETS.find(
-      (p) => p.village.toLowerCase() === key || p.taluka.toLowerCase() === key
+    const preset = INDIA_LOCATION_PRESETS.find(
+      (p) =>
+        p.village.toLowerCase() === key ||
+        p.taluka.toLowerCase() === key ||
+        p.district.toLowerCase() === key
     );
-    const known = preset ? { lat: preset.lat, lng: preset.lng } : VILLAGE_COORDINATES[key];
+    const known = preset ? { lat: preset.lat, lng: preset.lng } : INDIA_HUB_COORDINATES[key];
     if (known) {
-      // Gentle 180m-450m deterministic spread so multiple machines in the same village stay separately clickable
       const angle = ((hash % 360) * Math.PI) / 180;
       const offsetKm = 0.22 + ((hash >> 4) % 28) * 0.015;
       const dLat = (offsetKm / 111.32) * Math.cos(angle);

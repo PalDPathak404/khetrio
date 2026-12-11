@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   CalendarCheck,
+  Globe2,
   Layers,
   LocateFixed,
   MapPin,
@@ -11,10 +12,11 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import {
+  INDIA_HUB_COORDINATES,
   formatPaiseToInr,
   t,
   type EquipmentListingItem,
-  type GujaratLocationPreset,
+  type IndiaLocationPreset,
   type PreferredLanguage,
 } from '@khetrio/shared';
 import { colors } from '@khetrio/ui-tokens';
@@ -23,9 +25,10 @@ type BasemapMode = 'street' | 'topo' | 'satellite';
 
 interface VillageRadarMapProps {
   lang: PreferredLanguage;
-  center: GujaratLocationPreset;
+  center: IndiaLocationPreset;
   radiusKm: number;
   items: EquipmentListingItem[];
+  allItems?: EquipmentListingItem[];
   dateStr: string;
   startTime: string;
   endTime: string;
@@ -34,19 +37,9 @@ interface VillageRadarMapProps {
   onUseGps?: () => void;
 }
 
-const VILLAGE_COORDS: Readonly<Record<string, { lat: number; lng: number }>> = {
-  ribda: { lat: 22.118, lng: 70.795 },
-  shapar: { lat: 22.1489, lng: 70.7931 },
-  gondal: { lat: 21.9619, lng: 70.7923 },
-  rajkot: { lat: 22.3039, lng: 70.8022 },
-  jasdan: { lat: 22.0367, lng: 71.204 },
-  atkot: { lat: 22.0225, lng: 71.1536 },
-  kalol: { lat: 23.2257, lng: 72.4959 },
-};
-
 function resolveCoords(
   item: EquipmentListingItem,
-  center: GujaratLocationPreset,
+  center: IndiaLocationPreset,
   index: number
 ): { lat: number; lng: number } {
   if (
@@ -57,17 +50,26 @@ function resolveCoords(
   ) {
     return { lat: item.lat, lng: item.lng };
   }
-  const preset = VILLAGE_COORDS[item.village.trim().toLowerCase()];
-  if (preset) {
-    const angle = (index * 137.5 * Math.PI) / 180;
-    const jitter = index === 0 ? 0 : 0.0045;
-    return {
-      lat: preset.lat + Math.sin(angle) * jitter,
-      lng: preset.lng + Math.cos(angle) * jitter,
-    };
+  const candidates = [
+    item.village?.trim().toLowerCase(),
+    item.taluka?.trim().toLowerCase(),
+    item.district?.trim().toLowerCase(),
+  ].filter(Boolean) as string[];
+
+  for (const key of candidates) {
+    const known = INDIA_HUB_COORDINATES[key];
+    if (known) {
+      const angle = (index * 137.5 * Math.PI) / 180;
+      const jitter = index === 0 ? 0 : 0.0045;
+      return {
+        lat: known.lat + Math.sin(angle) * jitter,
+        lng: known.lng + Math.cos(angle) * jitter,
+      };
+    }
   }
+
   const angle = ((index * 67 + 25) * Math.PI) / 180;
-  const distDeg = Math.min(0.25, Math.max(0.015, item.distance_km / 111));
+  const distDeg = Math.min(0.25, Math.max(0.015, (item.distance_km || 5) / 111));
   return {
     lat: center.lat + Math.sin(angle) * distDeg,
     lng: center.lng + Math.cos(angle) * distDeg,
@@ -75,7 +77,7 @@ function resolveCoords(
 }
 
 function buildWebLeafletSrcDoc(
-  center: { lat: number; lng: number; label: string },
+  center: { lat: number; lng: number; label: string; isGps: boolean },
   radiusKm: number,
   pins: Array<{
     id: string;
@@ -87,11 +89,20 @@ function buildWebLeafletSrcDoc(
     distanceKm: string;
     available: boolean;
     verified: boolean;
+    inRadius: boolean;
   }>,
   selectedId: string | null,
-  basemap: BasemapMode
+  basemap: BasemapMode,
+  showAllIndia: boolean
 ): string {
-  const payload = JSON.stringify({ center, radiusKm, pins, selectedId, basemap });
+  const payload = JSON.stringify({
+    center,
+    radiusKm,
+    pins,
+    selectedId,
+    basemap,
+    showAllIndia,
+  });
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -139,14 +150,21 @@ function buildWebLeafletSrcDoc(
       transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
       cursor: pointer;
     }
+    .k-pin.far {
+      background: #23493B;
+      color: #FAF8F2;
+      border-color: #DCE5DD;
+      opacity: 0.92;
+    }
     .k-pin:hover {
-      transform: translate(-50%, -108%) scale(1.05);
+      transform: translate(-50%, -108%) scale(1.06);
       box-shadow: 0 6px 18px rgba(16,42,31,0.36);
     }
     .k-pin.selected {
       background: #D99B2E;
       color: #132119;
       border-color: #143326;
+      opacity: 1;
       transform: translate(-50%, -112%) scale(1.1);
       box-shadow: 0 8px 22px rgba(16,42,31,0.42);
       z-index: 999 !important;
@@ -165,15 +183,16 @@ function buildWebLeafletSrcDoc(
       flex-shrink: 0;
     }
     .k-pin.verified .k-dot { background: #C58B2A; }
+    .k-pin.far .k-dot { background: #EDBD5D; }
     .k-pin.selected .k-dot { background: #143326; }
     .k-pin.busy .k-dot { background: #FAF8F2; }
     .k-center-pulse {
-      width: 16px;
-      height: 16px;
+      width: 18px;
+      height: 18px;
       border-radius: 50%;
-      background: #1E7A46;
-      border: 3px solid #FAF8F2;
-      box-shadow: 0 0 0 6px rgba(30, 122, 70, 0.28), 0 2px 8px rgba(0,0,0,0.25);
+      background: #2563EB;
+      border: 3px solid #FFFFFF;
+      box-shadow: 0 0 0 8px rgba(37, 99, 235, 0.28), 0 2px 10px rgba(0,0,0,0.28);
     }
     .leaflet-tooltip {
       background: #143326;
@@ -193,7 +212,7 @@ function buildWebLeafletSrcDoc(
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     const cfg = ${payload};
-    const map = L.map('map', { zoomControl: true, attributionControl: true }).setView([cfg.center.lat, cfg.center.lng], 11);
+    const map = L.map('map', { zoomControl: true, attributionControl: true, minZoom: 4 }).setView([cfg.center.lat, cfg.center.lng], 11);
 
     if (cfg.basemap === 'satellite') {
       L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
@@ -218,29 +237,38 @@ function buildWebLeafletSrcDoc(
 
     const radiusCircle = L.circle([cfg.center.lat, cfg.center.lng], {
       radius: cfg.radiusKm * 1000,
-      color: cfg.basemap === 'satellite' ? '#EDBD5D' : '#143326',
-      weight: 1.75,
+      color: cfg.basemap === 'satellite' ? '#EDBD5D' : '#2563EB',
+      weight: 2,
       dashArray: '6 6',
-      fillColor: cfg.basemap === 'satellite' ? '#EDBD5D' : '#1F4D3A',
-      fillOpacity: 0.09
+      fillColor: cfg.basemap === 'satellite' ? '#EDBD5D' : '#2563EB',
+      fillOpacity: 0.08
     }).addTo(map);
 
     const centerIcon = L.divIcon({
       className: '',
       html: '<div class="k-center-pulse"></div>',
-      iconSize: [16, 16],
-      iconAnchor: [8, 8]
+      iconSize: [18, 18],
+      iconAnchor: [9, 9]
     });
-    L.marker([cfg.center.lat, cfg.center.lng], { icon: centerIcon, zIndexOffset: 500 })
-      .bindTooltip(cfg.center.label, { direction: 'top', offset: [0, -10] })
+    const centerMarker = L.marker([cfg.center.lat, cfg.center.lng], { icon: centerIcon, zIndexOffset: 700 })
+      .bindTooltip(cfg.center.isGps ? 'You are here (Live GPS)' : cfg.center.label, {
+        direction: 'top',
+        offset: [0, -12],
+        permanent: cfg.center.isGps && cfg.pins.filter((p) => p.inRadius).length === 0
+      })
       .addTo(map);
 
-    const bounds = [[cfg.center.lat, cfg.center.lng]];
+    const inRadiusBounds = [[cfg.center.lat, cfg.center.lng]];
+    const allBounds = [[cfg.center.lat, cfg.center.lng]];
+    const markerById = {};
+
     cfg.pins.forEach((p) => {
-      bounds.push([p.lat, p.lng]);
+      allBounds.push([p.lat, p.lng]);
+      if (p.inRadius) inRadiusBounds.push([p.lat, p.lng]);
       const cls =
         'k-pin' +
         (p.verified ? ' verified' : '') +
+        (!p.inRadius ? ' far' : '') +
         (p.id === cfg.selectedId ? ' selected' : '') +
         (!p.available ? ' busy' : '');
       const icon = L.divIcon({
@@ -250,20 +278,36 @@ function buildWebLeafletSrcDoc(
       });
       const marker = L.marker([p.lat, p.lng], {
         icon,
-        zIndexOffset: p.id === cfg.selectedId ? 900 : 200
+        zIndexOffset: p.id === cfg.selectedId ? 900 : (p.inRadius ? 300 : 150)
       })
-        .bindTooltip(p.title + ' · ' + p.distanceKm + ' km', { direction: 'top', offset: [0, -28] })
+        .bindTooltip(p.title + ' · ' + p.village + ' (' + p.distanceKm + ' km)', { direction: 'top', offset: [0, -28] })
         .addTo(map);
       marker.on('click', () => {
         window.parent.postMessage({ type: 'KHETRIO_SELECT_PIN', id: p.id }, '*');
       });
+      markerById[p.id] = { marker, pin: p };
     });
 
-    if (bounds.length > 1) {
-      map.fitBounds(bounds, { padding: [48, 48], maxZoom: 13 });
+    if (cfg.showAllIndia && allBounds.length > 1) {
+      map.fitBounds(allBounds, { padding: [44, 44], maxZoom: 11 });
+    } else if (inRadiusBounds.length > 1) {
+      map.fitBounds(inRadiusBounds, { padding: [48, 48], maxZoom: 13 });
     } else {
-      map.fitBounds(radiusCircle.getBounds(), { padding: [24, 24] });
+      // Zero machines in radius: show user's exact location and radius circle cleanly!
+      map.fitBounds(radiusCircle.getBounds(), { padding: [24, 24], maxZoom: 12 });
     }
+
+    window.addEventListener('message', (ev) => {
+      const msg = ev.data || {};
+      if (msg.type === 'KHETRIO_FIT_ALL' && allBounds.length > 1) {
+        map.fitBounds(allBounds, { padding: [44, 44], maxZoom: 11, animate: true });
+      } else if (msg.type === 'KHETRIO_FOCUS_CENTER') {
+        map.fitBounds(radiusCircle.getBounds(), { padding: [24, 24], maxZoom: 12, animate: true });
+      } else if (msg.type === 'KHETRIO_PAN_PIN' && msg.id && markerById[msg.id]) {
+        const pt = markerById[msg.id].pin;
+        map.setView([pt.lat, pt.lng], Math.max(map.getZoom(), 11), { animate: true });
+      }
+    });
   </script>
 </body>
 </html>`;
@@ -274,6 +318,7 @@ export function VillageRadarMap({
   center,
   radiusKm,
   items,
+  allItems,
   dateStr,
   startTime,
   endTime,
@@ -281,10 +326,32 @@ export function VillageRadarMap({
   gpsBusy = false,
   onUseGps,
 }: VillageRadarMapProps) {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(items[0]?.id ?? null);
   const [basemap, setBasemap] = useState<BasemapMode>('street');
+  const [showAllIndia, setShowAllIndia] = useState(false);
 
-  const selected = items.find((item) => item.id === selectedId) ?? items[0] ?? null;
+  // Combine in-radius items + all pan-India machines so zooming out ALWAYS reveals far equipment
+  const { combinedItems, inRadiusIds } = useMemo(() => {
+    const radiusSet = new Set(items.map((item) => item.id));
+    const map = new Map<string, EquipmentListingItem>();
+    for (const item of items) {
+      map.set(item.id, item);
+    }
+    for (const item of allItems ?? []) {
+      if (!map.has(item.id)) {
+        map.set(item.id, item);
+      }
+    }
+    const list = Array.from(map.values()).sort((a, b) => a.distance_km - b.distance_km);
+    return { combinedItems: list, inRadiusIds: radiusSet };
+  }, [items, allItems]);
+
+  const selected =
+    combinedItems.find((item) => item.id === selectedId) ??
+    items[0] ??
+    combinedItems[0] ??
+    null;
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -299,7 +366,7 @@ export function VillageRadarMap({
 
   const pins = useMemo(
     () =>
-      items.map((item, idx) => {
+      combinedItems.map((item, idx) => {
         const pt = resolveCoords(item, center, idx);
         const rate = item.hourly_rate_paise ?? item.per_acre_rate_paise ?? item.daily_rate_paise;
         return {
@@ -308,26 +375,38 @@ export function VillageRadarMap({
           lng: pt.lng,
           price: formatPaiseToInr(rate),
           title: item.title,
-          village: item.village,
+          village: `${item.village}, ${item.district}`,
           distanceKm: item.distance_km.toFixed(1),
           available: item.is_available_for_window !== false,
           verified: Boolean(item.equipment_verified_at),
+          inRadius: inRadiusIds.has(item.id),
         };
       }),
-    [items, center]
+    [combinedItems, center, inRadiusIds]
   );
 
   const srcDoc = useMemo(
     () =>
       buildWebLeafletSrcDoc(
-        { lat: center.lat, lng: center.lng, label: gpsActive ? 'Your GPS' : center.village },
+        {
+          lat: center.lat,
+          lng: center.lng,
+          label: gpsActive ? 'My Live GPS' : `${center.village}, ${center.district}`,
+          isGps: gpsActive,
+        },
         radiusKm,
         pins,
         selected?.id ?? null,
-        basemap
+        basemap,
+        showAllIndia
       ),
-    [center, gpsActive, radiusKm, pins, selected?.id, basemap]
+    [center, gpsActive, radiusKm, pins, selected?.id, basemap, showAllIndia]
   );
+
+  const handleSelectListItem = (id: string) => {
+    setSelectedId(id);
+    iframeRef.current?.contentWindow?.postMessage({ type: 'KHETRIO_PAN_PIN', id }, '*');
+  };
 
   return (
     <section
@@ -348,10 +427,13 @@ export function VillageRadarMap({
             <div className="min-w-0">
               <h2 className="text-lg font-bold truncate" style={{ color: colors.forest900 }}>
                 {t(lang, 'viewRadarMap')} ·{' '}
-                {gpsActive ? 'My GPS Location' : `${center.village}, ${center.taluka}`}
+                {gpsActive ? 'My GPS Location' : `${center.village}, ${center.district}`}
               </h2>
               <p className="text-xs font-semibold tabular-nums" style={{ color: colors.sage600 }}>
-                {items.length} {t(lang, 'machinesFound')} · {radiusKm} km radius
+                {items.length} within {radiusKm} km
+                {combinedItems.length > items.length
+                  ? ` · ${combinedItems.length} total across India (zoom out to view)`
+                  : ''}
               </p>
             </div>
           </div>
@@ -360,7 +442,10 @@ export function VillageRadarMap({
             {onUseGps && (
               <button
                 type="button"
-                onClick={onUseGps}
+                onClick={() => {
+                  setShowAllIndia(false);
+                  onUseGps();
+                }}
                 disabled={gpsBusy}
                 className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-semibold transition-colors"
                 style={{
@@ -371,6 +456,29 @@ export function VillageRadarMap({
               >
                 <LocateFixed className="w-4 h-4" aria-hidden="true" />
                 <span>{gpsBusy ? 'Locating…' : 'Use My GPS'}</span>
+              </button>
+            )}
+
+            {combinedItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showAllIndia;
+                  setShowAllIndia(next);
+                  iframeRef.current?.contentWindow?.postMessage(
+                    { type: next ? 'KHETRIO_FIT_ALL' : 'KHETRIO_FOCUS_CENTER' },
+                    '*'
+                  );
+                }}
+                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-semibold transition-colors"
+                style={{
+                  backgroundColor: showAllIndia ? colors.gold500 : colors.ivory50,
+                  borderColor: showAllIndia ? colors.gold500 : colors.sage600,
+                  color: showAllIndia ? colors.ink900 : colors.forest900,
+                }}
+              >
+                <Globe2 className="w-4 h-4" aria-hidden="true" />
+                <span>{showAllIndia ? 'My Area' : 'All India'}</span>
               </button>
             )}
 
@@ -412,6 +520,7 @@ export function VillageRadarMap({
           style={{ borderColor: colors.sage200, backgroundColor: '#E3ECE5' }}
         >
           <iframe
+            ref={iframeRef}
             title="Live Machinery Map"
             srcDoc={srcDoc}
             className="w-full h-[440px] sm:h-[500px] block border-0"
@@ -425,23 +534,38 @@ export function VillageRadarMap({
           style={{ color: colors.sage600 }}
         >
           <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: '#2563EB' }} />
+            Your Location
+          </span>
+          <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: colors.statusSuccess }} />
-            Available
+            Nearby ({items.length})
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: colors.gold500 }} />
-            Selected / Verified
+            <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: '#23493B' }} />
+            Other Regions ({Math.max(0, combinedItems.length - items.length)})
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: colors.statusDanger }} />
-            Busy for slot
-          </span>
-          <span className="ml-auto tabular-nums">Esri Free Public Basemap</span>
+          <span className="ml-auto tabular-nums">Zoom out to explore pan-India hubs</span>
         </div>
       </div>
 
       {/* Right-hand Machine Inspector & Ranked List */}
       <aside className="space-y-3">
+        {items.length === 0 && (
+          <div
+            className="rounded-xl border p-3.5 text-xs font-semibold leading-relaxed"
+            style={{
+              backgroundColor: colors.statusWarningBg,
+              borderColor: colors.gold500,
+              color: colors.statusWarning,
+            }}
+          >
+            0 machines found within {radiusKm} km of{' '}
+            {gpsActive ? 'your live GPS location' : center.village}. Zoom out on the map or tap{' '}
+            <strong>All India</strong> to explore {combinedItems.length} active machines across India.
+          </div>
+        )}
+
         {selected ? (
           <div
             className="rounded-xl border p-4 space-y-3 shadow-sm"
@@ -468,7 +592,7 @@ export function VillageRadarMap({
             <p className="text-sm flex items-center gap-1.5 tabular-nums" style={{ color: colors.sage600 }}>
               <MapPin className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>
-                {selected.village}, {selected.taluka} · {selected.distance_km.toFixed(1)} km away
+                {selected.village}, {selected.district} · {selected.distance_km.toFixed(1)} km away
               </span>
             </p>
 
@@ -530,22 +654,27 @@ export function VillageRadarMap({
         )}
 
         <div className="space-y-1.5 max-h-[280px] overflow-y-auto pr-1">
-          {items.map((item, idx) => (
+          {combinedItems.map((item, idx) => (
             <button
               key={item.id}
               type="button"
-              onClick={() => setSelectedId(item.id)}
+              onClick={() => handleSelectListItem(item.id)}
               className="w-full min-h-[44px] text-left rounded-lg border px-3 py-2 flex items-center justify-between gap-2 text-sm font-medium transition-colors"
               style={{
                 backgroundColor: selected?.id === item.id ? colors.gold100 : colors.ivory50,
                 borderColor: selected?.id === item.id ? colors.gold500 : colors.sage200,
               }}
             >
-              <span className="truncate font-semibold" style={{ color: colors.forest900 }}>
-                {idx + 1}. {item.title}
-              </span>
-              <span className="tabular-nums shrink-0 font-bold" style={{ color: colors.sage600 }}>
-                {item.distance_km.toFixed(1)} km
+              <div className="min-w-0">
+                <p className="truncate font-semibold" style={{ color: colors.forest900 }}>
+                  {idx + 1}. {item.title}
+                </p>
+                <p className="text-xs truncate" style={{ color: colors.sage600 }}>
+                  {item.village}, {item.district}
+                </p>
+              </div>
+              <span className="tabular-nums shrink-0 font-bold text-xs" style={{ color: colors.sage600 }}>
+                {item.distance_km.toFixed(0)} km
               </span>
             </button>
           ))}

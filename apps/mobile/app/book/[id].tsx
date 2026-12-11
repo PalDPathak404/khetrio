@@ -53,13 +53,14 @@ export default function MobileBookEquipmentScreen() {
   const [startHour, setStartHour] = useState('08:00');
   const [durationHours, setDurationHours] = useState('4');
   const [workType, setWorkType] = useState('Rotavation');
-  const [plotVillage, setPlotVillage] = useState(profile?.village ?? 'Ribda');
+  const [plotVillage, setPlotVillage] = useState(profile?.village ?? '');
   const [farmerNotes, setFarmerNotes] = useState('');
   const [deliveryRequired, setDeliveryRequired] = useState(true);
   const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [savedOfflineReady, setSavedOfflineReady] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -178,14 +179,20 @@ export default function MobileBookEquipmentScreen() {
   }
 
   async function handleSaveOfflineDraft() {
+    setError(null);
     const draft = buildDraftObject();
     if (!draft) {
       setError(t(lang, 'invalidSearchWindow'));
       return;
     }
-    await saveMobileOfflineDraft(draft);
-    setNotice(t(lang, 'offlineDraftBanner'));
-    setIdempotencyKey(generateIdempotencyKey());
+    try {
+      await saveMobileOfflineDraft(draft);
+      setSavedOfflineReady(true);
+      setNotice(t(lang, 'offlineDraftBanner'));
+      setIdempotencyKey(generateIdempotencyKey());
+    } catch {
+      setError('Could not store offline draft on device. Please try again.');
+    }
   }
 
   async function handleSubmit() {
@@ -325,6 +332,15 @@ export default function MobileBookEquipmentScreen() {
           {notice && (
             <View style={styles.noticeBox}>
               <Text style={styles.noticeText}>{notice}</Text>
+              {savedOfflineReady && (
+                <Pressable
+                  onPress={() => router.replace('/(tabs)/bookings')}
+                  style={styles.noticeActionBtn}
+                >
+                  <Ionicons name="folder-open-outline" size={16} color={colors.ivory50} />
+                  <Text style={styles.noticeActionBtnText}>Open My Bookings &amp; Drafts</Text>
+                </Pressable>
+              )}
             </View>
           )}
 
@@ -440,11 +456,9 @@ export default function MobileBookEquipmentScreen() {
             )}
           </Pressable>
 
-          {user && (
-            <Pressable onPress={handleSaveOfflineDraft} style={styles.secondaryBtn}>
-              <Text style={styles.secondaryBtnText}>{t(lang, 'saveOfflineDraft')}</Text>
-            </Pressable>
-          )}
+          <Pressable onPress={() => void handleSaveOfflineDraft()} style={styles.secondaryBtn}>
+            <Text style={styles.secondaryBtnText}>{t(lang, 'saveOfflineDraft')}</Text>
+          </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -570,11 +584,23 @@ const styles = StyleSheet.create({
   noticeBox: {
     borderRadius: 10,
     padding: 12,
+    gap: 10,
     backgroundColor: '#FFF6E6',
     borderWidth: 1,
     borderColor: colors.gold500,
   },
   noticeText: { color: colors.ink900, fontSize: 14, fontWeight: '600' },
+  noticeActionBtn: {
+    minHeight: 42,
+    borderRadius: 10,
+    backgroundColor: colors.forest700,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+  },
+  noticeActionBtnText: { color: colors.ivory50, fontSize: 14, fontWeight: '700' },
   emptyCard: {
     margin: 16,
     padding: 24,

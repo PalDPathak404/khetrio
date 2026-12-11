@@ -27,6 +27,11 @@ import {
   fetchPublicEquipmentById,
   getCachedEquipmentById,
 } from '../../src/lib/equipment-cache';
+import {
+  fetchMobileSavedEquipmentIds,
+  subscribeMobileSavedIds,
+  toggleMobileSavedEquipmentId,
+} from '../../src/lib/saved-equipment';
 import { getSupabaseClient } from '../../src/lib/supabase';
 
 export default function MobileEquipmentDetailScreen() {
@@ -42,7 +47,27 @@ export default function MobileEquipmentDetailScreen() {
   const [ownerBookings, setOwnerBookings] = useState<Booking[]>([]);
   const [ownerReviews, setOwnerReviews] = useState<Review[]>([]);
   const [peerEquipments, setPeerEquipments] = useState<Equipment[]>([]);
+  const [savedIds, setSavedIds] = useState<string[]>([]);
+  const [saveToast, setSaveToast] = useState<string | null>(null);
   const [loading, setLoading] = useState(() => !(id && getCachedEquipmentById(id)));
+
+  useEffect(() => {
+    void fetchMobileSavedEquipmentIds().then(({ ids }) => setSavedIds(ids));
+    return subscribeMobileSavedIds((nextIds) => setSavedIds(nextIds));
+  }, [user]);
+
+  const handleToggleSave = async () => {
+    if (!equipment) return;
+    const currentlySaved = savedIds.includes(equipment.id);
+    const optimistic = currentlySaved
+      ? savedIds.filter((itemId) => itemId !== equipment.id)
+      : [equipment.id, ...savedIds];
+    setSavedIds(optimistic);
+    const res = await toggleMobileSavedEquipmentId(equipment.id, currentlySaved, savedIds);
+    setSavedIds(res.ids);
+    setSaveToast(res.saved ? 'Saved to your Saved list' : 'Removed from Saved');
+    setTimeout(() => setSaveToast(null), 2200);
+  };
 
   useEffect(() => {
     let active = true;
@@ -150,10 +175,33 @@ export default function MobileEquipmentDetailScreen() {
         ]}
       >
         <View style={styles.heroCard}>
-          <Text style={styles.kicker}>
-            {equipment.category.replace(/_/g, ' ').toUpperCase()} · {equipment.brand_model}
-          </Text>
-          <Text style={styles.title}>{equipment.title}</Text>
+          <View style={styles.heroTopRow}>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={styles.kicker}>
+                {equipment.category.replace(/_/g, ' ').toUpperCase()} · {equipment.brand_model}
+              </Text>
+              <Text style={styles.title}>{equipment.title}</Text>
+            </View>
+            <Pressable
+              onPress={() => void handleToggleSave()}
+              accessibilityRole="button"
+              accessibilityLabel={
+                savedIds.includes(equipment.id)
+                  ? t(lang, 'savedEquipment')
+                  : t(lang, 'saveEquipment')
+              }
+              style={[
+                styles.heroSaveBtn,
+                savedIds.includes(equipment.id) && styles.heroSaveBtnActive,
+              ]}
+            >
+              <Ionicons
+                name={savedIds.includes(equipment.id) ? 'bookmark' : 'bookmark-outline'}
+                size={21}
+                color={savedIds.includes(equipment.id) ? colors.ink900 : colors.ivory50}
+              />
+            </Pressable>
+          </View>
           <Text style={styles.location}>
             {equipment.village}, {equipment.taluka}, {equipment.district}
           </Text>
@@ -164,6 +212,7 @@ export default function MobileEquipmentDetailScreen() {
             )}
             <Text style={styles.pulseBadge}>{pulseLabel}</Text>
           </View>
+          {saveToast ? <Text style={styles.saveToastText}>{saveToast}</Text> : null}
         </View>
 
         <View style={styles.card}>
@@ -291,6 +340,32 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 18,
     gap: 6,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  heroSaveBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(251,249,244,0.35)',
+    backgroundColor: 'rgba(251,249,244,0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroSaveBtnActive: {
+    backgroundColor: colors.gold500,
+    borderColor: colors.gold500,
+  },
+  saveToastText: {
+    color: colors.gold100,
+    fontSize: 13,
+    fontWeight: '700',
+    marginTop: 4,
   },
   kicker: { color: colors.gold500, fontSize: 12, fontWeight: '700', letterSpacing: 0.4 },
   title: { color: colors.ivory50, fontSize: 22, fontWeight: '800' },

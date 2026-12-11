@@ -493,7 +493,7 @@ export default function AdminPage() {
                 style={{ color: colors.gold500 }}
               >
                 <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                <span>Khetrio · Gujarat</span>
+                <span>Khetrio · India</span>
               </p>
               <h1 className="mt-1 text-2xl font-bold sm:text-3xl">
                 {t(lang, 'adminConsoleTitle')}

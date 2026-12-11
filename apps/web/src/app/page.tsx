@@ -160,7 +160,7 @@ export default async function HomePage() {
       >
         <img
           src="/images/hero-tractor.jpg"
-          alt="Tractor working on Gujarat farmland at golden hour"
+          alt="Tractor working on Indian farmland at golden hour"
           className="absolute inset-0 h-full w-full object-cover object-center opacity-50"
         />
         <div
@@ -187,7 +187,7 @@ export default async function HomePage() {
                   {t(lang, 'homeEyebrow')}
                 </p>
                 <p className="text-xs font-medium" style={{ color: colors.sage200 }}>
-                  Gujarat · Rajkot · Gondal · Jasdan · Kalol
+                  Pan-India · Pune · Nashik · Indore · Ludhiana · Rajkot · Jaipur
                 </p>
               </div>
             </div>
@@ -293,13 +293,13 @@ export default async function HomePage() {
                 </span>
                 <select
                   name="preset"
-                  defaultValue="ribda"
+                  defaultValue="pune"
                   className="min-h-[48px] w-full rounded-xl border px-3.5 text-base font-medium"
                   style={{ backgroundColor: colors.ivory100, borderColor: colors.sage600, color: colors.ink900 }}
                 >
                   {GUJARAT_LOCATION_PRESETS.map((preset) => (
                     <option key={preset.id} value={preset.id}>
-                      {preset.village} · {preset.taluka}
+                      {preset.village} · {preset.district}, {preset.state}
                     </option>
                   ))}
                 </select>

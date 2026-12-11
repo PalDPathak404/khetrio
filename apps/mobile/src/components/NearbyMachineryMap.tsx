@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import {
   formatPaiseToInr,
@@ -16,6 +16,7 @@ interface NearbyMachineryMapProps {
   isGpsActive: boolean;
   radiusKm: number;
   items: EquipmentListingItem[];
+  allItems?: EquipmentListingItem[];
   lang: PreferredLanguage;
   onPressGps: () => void;
   onSelectViewDetails: (equipmentId: string) => void;
@@ -31,6 +32,7 @@ interface MapPinPayload {
   village: string;
   distanceKm: number;
   verified: boolean;
+  inRadius: boolean;
 }
 
 export function NearbyMachineryMap({
@@ -38,6 +40,7 @@ export function NearbyMachineryMap({
   isGpsActive,
   radiusKm,
   items,
+  allItems,
   lang,
   onPressGps,
   onSelectViewDetails,
@@ -47,9 +50,20 @@ export function NearbyMachineryMap({
   const [selectedId, setSelectedId] = useState<string | null>(items[0]?.id ?? null);
   const [satelliteMode, setSatelliteMode] = useState(false);
 
+  const { combinedItems, inRadiusIds } = useMemo(() => {
+    const radiusSet = new Set(items.map((item) => item.id));
+    const map = new Map<string, EquipmentListingItem>();
+    for (const item of items) map.set(item.id, item);
+    for (const item of allItems ?? []) {
+      if (!map.has(item.id)) map.set(item.id, item);
+    }
+    const list = Array.from(map.values()).sort((a, b) => a.distance_km - b.distance_km);
+    return { combinedItems: list, inRadiusIds: radiusSet };
+  }, [items, allItems]);
+
   const pins: MapPinPayload[] = useMemo(
     () =>
-      items.map((item) => {
+      combinedItems.map((item) => {
         const pt = resolveEquipmentMapPoint(item, center);
         const rate = item.hourly_rate_paise ?? item.per_acre_rate_paise ?? item.daily_rate_paise;
         return {
@@ -58,24 +72,29 @@ export function NearbyMachineryMap({
           lng: pt.lng,
           title: item.title,
           priceLabel: rate ? formatPaiseToInr(rate) : 'Quote',
-          village: item.village,
+          village: `${item.village}, ${item.district}`,
           distanceKm: Number(item.distance_km.toFixed(1)),
           verified: Boolean(item.equipment_verified_at),
+          inRadius: inRadiusIds.has(item.id),
         };
       }),
-    [items, center]
+    [combinedItems, center, inRadiusIds]
   );
 
   const selectedItem = useMemo(
-    () => items.find((item) => item.id === selectedId) ?? items[0] ?? null,
-    [items, selectedId]
+    () =>
+      combinedItems.find((item) => item.id === selectedId) ??
+      items[0] ??
+      null,
+    [combinedItems, items, selectedId]
   );
 
   const mapHtml = useMemo(() => {
     const safeCenter = JSON.stringify(center);
     const safePins = JSON.stringify(pins);
-    const initialSelectedId = JSON.stringify(pins[0]?.id ?? null);
+    const initialSelectedId = JSON.stringify(items[0]?.id ?? null);
     const isSatellite = JSON.stringify(satelliteMode);
+    const gpsFlag = JSON.stringify(isGpsActive);
 
     return `<!DOCTYPE html>
 <html>
@@ -101,11 +120,17 @@ export function NearbyMachineryMap({
       transform: translate(-50%, -100%);
       transition: transform 0.16s ease, background 0.16s ease;
     }
+    .k-pin.far {
+      background: #2C5545;
+      border-color: #DCE5DD;
+      opacity: 0.92;
+    }
     .k-pin.verified { border-color: #D99B2E; }
     .k-pin.active {
       background: #D99B2E;
       color: #132119;
       border-color: #143326;
+      opacity: 1;
       transform: translate(-50%, -108%) scale(1.12);
       z-index: 900 !important;
     }
@@ -123,7 +148,16 @@ export function NearbyMachineryMap({
       border-radius: 50%;
       background: #2563EB;
       border: 3px solid #FFFFFF;
-      box-shadow: 0 0 0 6px rgba(37,99,235,0.28);
+      box-shadow: 0 0 0 7px rgba(37,99,235,0.28);
+    }
+    .leaflet-tooltip {
+      background: #143326;
+      color: #FAF8F2;
+      border: 1px solid #D99B2E;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 8px;
     }
   </style>
 </head>
@@ -136,8 +170,9 @@ export function NearbyMachineryMap({
     let activeId = ${initialSelectedId};
     const radiusMeters = ${Math.max(1, radiusKm) * 1000};
     const isSatellite = ${isSatellite};
+    const isGpsActive = ${gpsFlag};
 
-    const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([center.lat, center.lng], 11);
+    const map = L.map('map', { zoomControl: false, attributionControl: true, minZoom: 4 }).setView([center.lat, center.lng], 11);
     const tileUrl = isSatellite
       ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
       : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
@@ -146,25 +181,33 @@ export function NearbyMachineryMap({
       attribution: isSatellite ? 'Esri Imagery' : '&copy; OpenStreetMap',
     }).addTo(map);
 
-    // Search coverage circle
+    // Search coverage circle around user's active GPS or selected hub
     const circle = L.circle([center.lat, center.lng], {
       radius: radiusMeters,
-      color: '#1B4332',
+      color: '#2563EB',
       weight: 2,
       dashArray: '6 6',
-      fillColor: '#52725D',
-      fillOpacity: 0.10,
+      fillColor: '#2563EB',
+      fillOpacity: 0.08,
     }).addTo(map);
 
     // Farmer / search center marker
     const userIcon = L.divIcon({ className: '', html: '<div class="user-dot"></div>', iconSize: [18, 18], iconAnchor: [9, 9] });
-    L.marker([center.lat, center.lng], { icon: userIcon, zIndexOffset: 500 }).addTo(map);
+    const inRadiusPins = pins.filter((p) => p.inRadius);
+    L.marker([center.lat, center.lng], { icon: userIcon, zIndexOffset: 700 })
+      .bindTooltip(isGpsActive ? 'You are here' : 'Search center', {
+        direction: 'top',
+        offset: [0, -10],
+        permanent: isGpsActive && inRadiusPins.length === 0,
+      })
+      .addTo(map);
 
     const markerMap = {};
-    const bounds = L.latLngBounds([[center.lat, center.lng]]);
+    const nearbyBounds = L.latLngBounds([[center.lat, center.lng]]);
+    const allBounds = L.latLngBounds([[center.lat, center.lng]]);
 
     function createPinIcon(pin, isActive) {
-      const cls = ['k-pin', pin.verified ? 'verified' : '', isActive ? 'active' : ''].join(' ').trim();
+      const cls = ['k-pin', !pin.inRadius ? 'far' : '', pin.verified ? 'verified' : '', isActive ? 'active' : ''].join(' ').trim();
       return L.divIcon({
         className: '',
         html: '<div class="' + cls + '">' + (pin.verified ? '<span class="k-pin-dot"></span>' : '') + '<span>' + pin.priceLabel + '</span></div>',
@@ -172,38 +215,56 @@ export function NearbyMachineryMap({
       });
     }
 
+    function selectPinById(pinId, shouldPan) {
+      activeId = pinId;
+      Object.keys(markerMap).forEach((k) => {
+        const item = markerMap[k];
+        item.marker.setIcon(createPinIcon(item.pin, k === activeId));
+        item.marker.setZIndexOffset(k === activeId ? 900 : (item.pin.inRadius ? 300 : 150));
+      });
+      if (shouldPan && markerMap[pinId]) {
+        const pt = markerMap[pinId].pin;
+        map.setView([pt.lat, pt.lng], Math.max(map.getZoom(), 10), { animate: true });
+      }
+    }
+
     pins.forEach((pin) => {
       const marker = L.marker([pin.lat, pin.lng], {
         icon: createPinIcon(pin, pin.id === activeId),
-        zIndexOffset: pin.id === activeId ? 900 : 200,
+        zIndexOffset: pin.id === activeId ? 900 : (pin.inRadius ? 300 : 150),
       }).addTo(map);
 
       marker.on('click', () => {
-        activeId = pin.id;
-        Object.keys(markerMap).forEach((k) => {
-          const item = markerMap[k];
-          item.marker.setIcon(createPinIcon(item.pin, k === activeId));
-          item.marker.setZIndexOffset(k === activeId ? 900 : 200);
-        });
-        map.panTo([pin.lat, pin.lng], { animate: true, duration: 0.35 });
+        selectPinById(pin.id, true);
         if (window.ReactNativeWebView) {
           window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'select', id: pin.id }));
         }
       });
 
       markerMap[pin.id] = { marker, pin };
-      bounds.extend([pin.lat, pin.lng]);
+      allBounds.extend([pin.lat, pin.lng]);
+      if (pin.inRadius) nearbyBounds.extend([pin.lat, pin.lng]);
     });
 
-    if (pins.length > 0) {
-      map.fitBounds(bounds.pad(0.28), { maxZoom: 13 });
+    if (inRadiusPins.length > 0) {
+      map.fitBounds(nearbyBounds.pad(0.28), { maxZoom: 13 });
     } else {
-      map.fitBounds(circle.getBounds(), { padding: [16, 16] });
+      // Keep user's live GPS / selected hub clearly visible right when the map loads
+      map.fitBounds(circle.getBounds(), { padding: [18, 18], maxZoom: 12 });
     }
+
+    window.khetrioZoomAllIndia = function () {
+      if (pins.length > 0) {
+        map.fitBounds(allBounds.pad(0.18), { maxZoom: 11, animate: true });
+      }
+    };
+    window.khetrioFocusPin = function (pinId) {
+      selectPinById(pinId, true);
+    };
   </script>
 </body>
 </html>`;
-  }, [center, pins, radiusKm, satelliteMode]);
+  }, [center, pins, items, radiusKm, satelliteMode, isGpsActive]);
 
   const handleMessage = (event: WebViewMessageEvent) => {
     try {
@@ -214,6 +275,17 @@ export function NearbyMachineryMap({
     } catch {
       // Ignore malformed bridge events
     }
+  };
+
+  const handleZoomOutAllIndia = () => {
+    webViewRef.current?.injectJavaScript('window.khetrioZoomAllIndia && window.khetrioZoomAllIndia(); true;');
+  };
+
+  const handleFocusPin = (id: string) => {
+    setSelectedId(id);
+    webViewRef.current?.injectJavaScript(
+      `window.khetrioFocusPin && window.khetrioFocusPin(${JSON.stringify(id)}); true;`
+    );
   };
 
   return (
@@ -231,12 +303,12 @@ export function NearbyMachineryMap({
           style={styles.webview}
         />
 
-        {/* Floating Map Controls (Top Right) */}
+        {/* Floating Map Controls (Top Left + Top Right) */}
         <View pointerEvents="box-none" style={styles.mapOverlayTop}>
           <View style={styles.countChip}>
             <Ionicons name="location" size={14} color={colors.gold500} />
             <Text style={styles.countChipText}>
-              {items.length} {items.length === 1 ? 'machine' : 'machines'} · {radiusKm} km
+              {items.length} nearby · {combinedItems.length} India
             </Text>
           </View>
 
@@ -277,9 +349,63 @@ export function NearbyMachineryMap({
                 GPS
               </Text>
             </Pressable>
+
+            {combinedItems.length > items.length && (
+              <Pressable
+                onPress={handleZoomOutAllIndia}
+                accessibilityRole="button"
+                accessibilityLabel="Zoom out to see all machines across India"
+                style={styles.floatingBtnGold}
+              >
+                <Ionicons name="expand-outline" size={17} color={colors.ink900} />
+                <Text style={styles.floatingBtnGoldText}>All India</Text>
+              </Pressable>
+            )}
           </View>
         </View>
       </View>
+
+      {/* Helpful notice when 0 machines are inside radius, while keeping map visible */}
+      {items.length === 0 && (
+        <View style={styles.emptyBanner}>
+          <Ionicons name="compass-outline" size={20} color={colors.forest700} />
+          <Text style={styles.emptyBannerText}>
+            0 machines within {radiusKm} km here. Zoom out on the map or tap{' '}
+            <Text style={{ fontWeight: '800' }}>All India</Text> to explore {combinedItems.length}{' '}
+            machines across India.
+          </Text>
+        </View>
+      )}
+
+      {/* Quick horizontal jump pills for far machines when radius has 0 matches */}
+      {items.length === 0 && combinedItems.length > 0 && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.quickStrip}
+        >
+          {combinedItems.slice(0, 8).map((eq) => {
+            const active = selectedItem?.id === eq.id;
+            return (
+              <Pressable
+                key={eq.id}
+                onPress={() => handleFocusPin(eq.id)}
+                style={[styles.quickChip, active && styles.quickChipActive]}
+              >
+                <Text
+                  style={[styles.quickChipTitle, active && styles.quickChipTitleActive]}
+                  numberOfLines={1}
+                >
+                  {eq.village}, {eq.district}
+                </Text>
+                <Text style={[styles.quickChipSub, active && styles.quickChipSubActive]}>
+                  {eq.distance_km.toFixed(0)} km · {formatPaiseToInr(eq.hourly_rate_paise)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      )}
 
       {/* Selected Pin Quick Card */}
       {selectedItem ? (
@@ -290,13 +416,17 @@ export function NearbyMachineryMap({
                 {selectedItem.title}
               </Text>
               <Text style={styles.previewSub} numberOfLines={1}>
-                {selectedItem.village}, {selectedItem.taluka} ·{' '}
+                {selectedItem.village}, {selectedItem.district} ·{' '}
                 {selectedItem.distance_km.toFixed(1)} km away
               </Text>
             </View>
             <View style={styles.previewRateBox}>
               <Text style={styles.previewRate}>
-                {formatPaiseToInr(selectedItem.hourly_rate_paise)}
+                {formatPaiseToInr(
+                  selectedItem.hourly_rate_paise ??
+                    selectedItem.per_acre_rate_paise ??
+                    selectedItem.daily_rate_paise
+                )}
               </Text>
               <Text style={styles.previewRateUnit}>{t(lang, 'perHour')}</Text>
             </View>
@@ -318,14 +448,7 @@ export function NearbyMachineryMap({
             </Pressable>
           </View>
         </View>
-      ) : (
-        <View style={styles.emptyBanner}>
-          <Ionicons name="compass-outline" size={20} color={colors.sage600} />
-          <Text style={styles.emptyBannerText}>
-            No machinery found within {radiusKm} km here. Try expanding radius or switching village.
-          </Text>
-        </View>
-      )}
+      ) : null}
     </View>
   );
 }
@@ -333,7 +456,7 @@ export function NearbyMachineryMap({
 const styles = StyleSheet.create({
   wrapper: { gap: spacing.sm },
   mapFrame: {
-    height: 360,
+    height: 375,
     borderRadius: 18,
     overflow: 'hidden',
     borderWidth: 1.5,
@@ -361,14 +484,14 @@ const styles = StyleSheet.create({
   },
   countChipText: {
     color: colors.ivory50,
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   overlayBtnCol: { gap: 8, alignItems: 'flex-end' },
   floatingBtn: {
-    minHeight: 40,
-    paddingHorizontal: 12,
+    minHeight: 38,
+    paddingHorizontal: 11,
     borderRadius: 12,
     backgroundColor: 'rgba(251, 249, 244, 0.96)',
     borderWidth: 1,
@@ -388,6 +511,46 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   floatingBtnTextActive: { color: colors.ivory50 },
+  floatingBtnGold: {
+    minHeight: 38,
+    paddingHorizontal: 11,
+    borderRadius: 12,
+    backgroundColor: colors.gold500,
+    borderWidth: 1,
+    borderColor: colors.forest900,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    elevation: 3,
+  },
+  floatingBtnGoldText: {
+    color: colors.ink900,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  quickStrip: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
+  quickChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: colors.ivory100,
+    borderWidth: 1,
+    borderColor: colors.sage200,
+    maxWidth: 180,
+  },
+  quickChipActive: {
+    backgroundColor: colors.forest900,
+    borderColor: colors.forest900,
+  },
+  quickChipTitle: { color: colors.forest900, fontSize: 13, fontWeight: '800' },
+  quickChipTitleActive: { color: colors.ivory50 },
+  quickChipSub: {
+    color: colors.sage600,
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  quickChipSubActive: { color: colors.gold100 },
   previewCard: {
     backgroundColor: colors.ivory100,
     borderRadius: 16,
@@ -446,7 +609,7 @@ const styles = StyleSheet.create({
   secondaryBtnText: { color: colors.ink900, fontSize: 15, fontWeight: '700' },
   emptyBanner: {
     backgroundColor: colors.ivory100,
-    borderColor: colors.sage200,
+    borderColor: colors.gold500,
     borderWidth: 1,
     borderRadius: 14,
     padding: spacing.md,
@@ -454,5 +617,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
   },
-  emptyBannerText: { flex: 1, color: colors.sage600, fontSize: 14, lineHeight: 20 },
+  emptyBannerText: { flex: 1, color: colors.ink900, fontSize: 13.5, lineHeight: 20 },
 });
