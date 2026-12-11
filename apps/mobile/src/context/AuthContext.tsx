@@ -54,13 +54,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshProfile = useCallback(async () => {
-    if (!session?.user) {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
       setProfile(null);
       setPrivateContact(null);
       return;
     }
-    await loadUserRecords(session.user.id);
-  }, [session?.user, loadUserRecords]);
+    const { data } = await supabase.auth.getSession();
+    const liveSession = data.session;
+    setSession(liveSession);
+    if (!liveSession?.user) {
+      setProfile(null);
+      setPrivateContact(null);
+      return;
+    }
+    await loadUserRecords(liveSession.user.id);
+  }, [loadUserRecords]);
 
   useEffect(() => {
     const supabase = getSupabaseClient();

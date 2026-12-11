@@ -73,9 +73,9 @@ export async function toggleMobileSavedEquipmentId(
 
   const { error } = await supabase
     .from('saved_equipment')
-    .upsert({ user_id: user.id, equipment_id: equipmentId }, { onConflict: 'user_id,equipment_id' });
+    .insert({ user_id: user.id, equipment_id: equipmentId });
 
-  if (error) {
+  if (error && error.code !== '23505') {
     return { saved: currentlySaved, ids: currentIds, requiresAuth: false, error: error.message };
   }
 

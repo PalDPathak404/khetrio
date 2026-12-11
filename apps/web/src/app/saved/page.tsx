@@ -61,30 +61,52 @@ export default function SavedEquipmentPage() {
       supabase.from('equipment').select('*').eq('is_active', true).limit(100),
     ]);
 
-    if (savedError) {
-      setError(savedError.message);
-      setItems([]);
-      setLoading(false);
-      return;
+    let resolvedSaved: EquipmentListingItem[] = ((savedRows ?? []) as EquipmentListingItem[]).map(
+      (eq) => ({
+        ...eq,
+        distance_km: eq.distance_km ?? 0,
+        is_available_for_window: null,
+      })
+    );
+    let resolvedPeers: EquipmentListingItem[] = ((activeRows ?? []) as EquipmentListingItem[]).map(
+      (eq) => ({
+        ...eq,
+        distance_km: eq.distance_km ?? 0,
+        is_available_for_window: null,
+      })
+    );
+
+    if (savedError || resolvedSaved.length < ids.length) {
+      const { data: rpcRows } = await supabase.rpc('search_nearby_equipment', {
+        p_lat: 22.1194,
+        p_lng: 70.7939,
+        p_radius_km: 500,
+        p_category: null,
+        p_requested_range: null,
+      });
+      if (Array.isArray(rpcRows)) {
+        const rpcTyped = rpcRows as EquipmentListingItem[];
+        const byId = new Map<string, EquipmentListingItem>(
+          resolvedSaved.map((item) => [item.id, item])
+        );
+        for (const row of rpcTyped) {
+          if (ids.includes(row.id) && !byId.has(row.id)) {
+            byId.set(row.id, row);
+          }
+        }
+        resolvedSaved = ids
+          .map((id) => byId.get(id))
+          .filter((item): item is EquipmentListingItem => Boolean(item));
+        if (resolvedPeers.length === 0) {
+          resolvedPeers = rpcTyped;
+        }
+      } else if (savedError) {
+        setError(savedError.message);
+      }
     }
 
-    const mappedSaved: EquipmentListingItem[] = ((savedRows ?? []) as EquipmentListingItem[]).map(
-      (eq) => ({
-        ...eq,
-        distance_km: eq.distance_km ?? 0,
-        is_available_for_window: null,
-      })
-    );
-    const mappedPeers: EquipmentListingItem[] = ((activeRows ?? []) as EquipmentListingItem[]).map(
-      (eq) => ({
-        ...eq,
-        distance_km: eq.distance_km ?? 0,
-        is_available_for_window: null,
-      })
-    );
-
-    setItems(mappedSaved);
-    setPeerCatalog(mappedPeers);
+    setItems(resolvedSaved);
+    setPeerCatalog(resolvedPeers);
     setLoading(false);
   }, []);
 

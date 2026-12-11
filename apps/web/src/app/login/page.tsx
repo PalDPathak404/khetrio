@@ -72,12 +72,21 @@ export default function LoginPage() {
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const configured = isSupabaseConfigured();
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldown]);
 
   useEffect(() => {
     const initialLang = readCookieLang();
@@ -234,6 +243,14 @@ export default function LoginPage() {
     );
   };
 
+  const formatOtpError = (rawMessage: string): string => {
+    const lower = rawMessage.toLowerCase();
+    if (lower.includes('unsupported phone provider') || lower.includes('phone logins are disabled')) {
+      return 'Phone SMS OTP is not enabled yet in Supabase Authentication → Providers → Phone. Enable Phone Auth with Twilio / MSG91 / Test OTP first.';
+    }
+    return rawMessage;
+  };
+
   const handleSendOtp = async (e: FormEvent) => {
     e.preventDefault();
     const supabase = createClient();
@@ -245,37 +262,52 @@ export default function LoginPage() {
     const fullPhone = combineE164Phone(phoneDialCode, phone);
     if (!/^\+[1-9][0-9]{7,14}$/.test(fullPhone)) {
       setBusy(false);
-      setError('Please enter a valid mobile number.');
+      setError('Please enter a valid 10-digit mobile number.');
       return;
     }
-    const { error: otpError } = await supabase.auth.signInWithOtp({ phone: fullPhone });
+
+    const { error: otpError } = await supabase.auth.signInWithOtp({
+      phone: fullPhone,
+      options: {
+        shouldCreateUser: true,
+        channel: 'sms',
+      },
+    });
     setBusy(false);
 
     if (otpError) {
-      setError(otpError.message);
+      setError(formatOtpError(otpError.message));
       return;
     }
     setOtpSent(true);
-    setNotice(t(lang, 'otpSentNotice'));
+    setOtp('');
+    setResendCooldown(60);
+    setNotice(`${t(lang, 'otpSentNotice')} (${fullPhone})`);
   };
 
   const handleVerifyOtp = async (e: FormEvent) => {
     e.preventDefault();
     const supabase = createClient();
     if (!supabase) return;
+    const cleanOtp = otp.replace(/\D/g, '').trim();
+    if (cleanOtp.length !== 6) {
+      setError('Please enter the 6-digit OTP sent to your mobile number.');
+      return;
+    }
+
     setBusy(true);
     setError(null);
 
     const fullPhone = combineE164Phone(phoneDialCode, phone);
     const { error: verifyError } = await supabase.auth.verifyOtp({
       phone: fullPhone,
-      token: otp.trim(),
+      token: cleanOtp,
       type: 'sms',
     });
     setBusy(false);
 
     if (verifyError) {
-      setError(verifyError.message);
+      setError(formatOtpError(verifyError.message));
       return;
     }
     await routeAfterAuth();
@@ -611,11 +643,17 @@ export default function LoginPage() {
                         <label htmlFor="phone-input" className="block text-base font-medium">
                           {t(lang, 'phoneLabel')}
                         </label>
-                        <div className="mt-1 flex gap-2">
+                        <p className="text-xs mt-0.5" style={{ color: colors.sage600 }}>
+                          Works for both new accounts and existing users via 6-digit SMS OTP.
+                        </p>
+                        <div className="mt-1.5 flex gap-2">
                           <select
                             aria-label={t(lang, 'selectCountryCode')}
                             value={phoneDialCode}
-                            onChange={(e) => setPhoneDialCode(e.target.value)}
+                            onChange={(e) => {
+                              setPhoneDialCode(e.target.value);
+                              if (otpSent) setOtpSent(false);
+                            }}
                             className="min-h-[44px] w-[124px] shrink-0 rounded-lg border px-2.5 py-2 text-sm font-semibold tabular-nums"
                             style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                           >
@@ -631,21 +669,26 @@ export default function LoginPage() {
                             inputMode="numeric"
                             required
                             value={phone}
-                            onChange={(e) => setPhone(e.target.value.replace(/[^\d\s]/g, ''))}
+                            onChange={(e) => {
+                              setPhone(e.target.value.replace(/[^\d\s]/g, ''));
+                              if (otpSent) setOtpSent(false);
+                            }}
                             placeholder={t(lang, 'phonePlaceholder')}
                             className="min-h-[44px] flex-1 min-w-0 rounded-lg border px-3 py-2 text-base tabular-nums"
                             style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                           />
                         </div>
                       </div>
-                      <button
-                        type="submit"
-                        disabled={busy}
-                        className="min-h-[48px] w-full rounded-lg px-4 py-3 text-base font-bold disabled:opacity-60"
-                        style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
-                      >
-                        {t(lang, 'sendOtp')}
-                      </button>
+                      {!otpSent && (
+                        <button
+                          type="submit"
+                          disabled={busy}
+                          className="min-h-[48px] w-full rounded-lg px-4 py-3 text-base font-bold disabled:opacity-60"
+                          style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                        >
+                          {t(lang, 'sendOtp')}
+                        </button>
+                      )}
                     </form>
 
                     {otpSent && (
@@ -662,13 +705,38 @@ export default function LoginPage() {
                             id="otp-input"
                             type="text"
                             inputMode="numeric"
+                            autoComplete="one-time-code"
+                            maxLength={6}
                             required
                             value={otp}
-                            onChange={(e) => setOtp(e.target.value)}
-                            placeholder="123456"
-                            className="mt-1 min-h-[44px] w-full rounded-lg border px-3 py-2 text-base tabular-nums"
+                            onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                            placeholder="6-digit OTP"
+                            className="mt-1 min-h-[48px] w-full rounded-lg border px-3 py-2 text-center text-xl font-bold tracking-[0.35em] tabular-nums"
                             style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
                           />
+                        </div>
+                        <div className="flex items-center justify-between text-sm">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOtpSent(false);
+                              setOtp('');
+                              setNotice(null);
+                            }}
+                            className="font-semibold underline underline-offset-2"
+                            style={{ color: colors.forest700 }}
+                          >
+                            Change number
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || resendCooldown > 0}
+                            onClick={(ev) => void handleSendOtp(ev as unknown as FormEvent)}
+                            className="font-semibold disabled:opacity-50"
+                            style={{ color: colors.forest700 }}
+                          >
+                            {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
+                          </button>
                         </div>
                         <button
                           type="submit"

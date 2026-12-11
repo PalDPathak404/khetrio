@@ -144,6 +144,7 @@ export default function ExplorePage() {
     window.addEventListener(LANGUAGE_CHANGE_EVENT, onLang);
 
     const supabase = createClient();
+    let unsubscribe: (() => void) | undefined;
     if (supabase) {
       void supabase.auth.getUser().then(({ data }) => {
         setUserId(data.user?.id ?? null);
@@ -151,9 +152,21 @@ export default function ExplorePage() {
           void fetchSavedEquipmentIds().then(({ ids }) => setSavedIds(ids));
         }
       });
+      const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+        setUserId(nextSession?.user?.id ?? null);
+        if (nextSession?.user) {
+          void fetchSavedEquipmentIds().then(({ ids }) => setSavedIds(ids));
+        } else {
+          setSavedIds([]);
+        }
+      });
+      unsubscribe = () => sub.subscription.unsubscribe();
     }
 
-    return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLang);
+    return () => {
+      window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLang);
+      unsubscribe?.();
+    };
   }, []);
 
   useEffect(() => {

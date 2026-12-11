@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -30,12 +30,21 @@ function getSafeNextPath(raw: string | string[] | undefined): string | null {
   return value;
 }
 
+function formatOtpError(rawMessage: string): string {
+  const lower = rawMessage.toLowerCase();
+  if (lower.includes('unsupported phone provider') || lower.includes('phone logins are disabled')) {
+    return 'Phone SMS OTP is not enabled yet in Supabase Authentication → Providers → Phone. Enable Phone Auth with Twilio / MSG91 / Test OTP first.';
+  }
+  return rawMessage;
+}
+
 export default function MobileLoginScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ next?: string }>();
   const safeNext = getSafeNextPath(params.next);
-  const { lang, setLang, refreshProfile, configured } = useAuth();
+  const { user, lang, setLang, refreshProfile, configured } = useAuth();
+  const routedRef = useRef(false);
 
   const [authTab, setAuthTab] = useState<'email' | 'phone'>('email');
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
@@ -43,6 +52,7 @@ export default function MobileLoginScreen() {
   const [phoneDigits, setPhoneDigits] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -54,29 +64,50 @@ export default function MobileLoginScreen() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  async function routeAfterSignIn(userId: string) {
-    const supabase = getSupabaseClient();
-    await refreshProfile();
-    if (!supabase) {
+  const routeAfterSignIn = useCallback(
+    async (userId: string) => {
+      if (routedRef.current) return;
+      routedRef.current = true;
+
+      const supabase = getSupabaseClient();
+      await refreshProfile();
+      if (!supabase) {
+        router.replace((safeNext ?? '/(tabs)') as never);
+        return;
+      }
+      const { data: existingProfile } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (!existingProfile) {
+        const target = safeNext
+          ? `/onboarding?next=${encodeURIComponent(safeNext)}`
+          : '/onboarding';
+        router.replace(target as never);
+        return;
+      }
+
       router.replace((safeNext ?? '/(tabs)') as never);
-      return;
-    }
-    const { data: existingProfile } = await supabase
-      .from('profiles')
-      .select('id')
-      .eq('id', userId)
-      .maybeSingle();
+    },
+    [refreshProfile, router, safeNext]
+  );
 
-    if (!existingProfile) {
-      const target = safeNext
-        ? `/onboarding?next=${encodeURIComponent(safeNext)}`
-        : '/onboarding';
-      router.replace(target as never);
-      return;
+  // If OAuth / deep-link session completes asynchronously while this screen is active, route immediately
+  useEffect(() => {
+    if (user?.id && !routedRef.current) {
+      void routeAfterSignIn(user.id);
     }
+  }, [user?.id, routeAfterSignIn]);
 
-    router.replace((safeNext ?? '/(tabs)') as never);
-  }
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
 
   async function handleGoogleSignIn() {
     setError(null);
@@ -96,6 +127,13 @@ export default function MobileLoginScreen() {
       return;
     }
 
+    const { data: sessionData } = await supabase.auth.getSession();
+    const sessionUserId = sessionData.session?.user?.id;
+    if (sessionUserId) {
+      await routeAfterSignIn(sessionUserId);
+      return;
+    }
+
     if (result.cancelled) {
       return;
     }
@@ -103,7 +141,12 @@ export default function MobileLoginScreen() {
     const { data: userData } = await supabase.auth.getUser();
     if (userData.user) {
       await routeAfterSignIn(userData.user.id);
+      return;
     }
+
+    setError(
+      'Google sign-in did not establish a session. Make sure khetrio://auth/callback is added in Supabase Redirect URLs.'
+    );
   }
 
   async function handleEmailSubmit() {
@@ -155,6 +198,7 @@ export default function MobileLoginScreen() {
         const target = safeNext
           ? `/onboarding?next=${encodeURIComponent(safeNext)}`
           : '/onboarding';
+        routedRef.current = true;
         router.replace(target as never);
         return;
       }
@@ -199,14 +243,22 @@ export default function MobileLoginScreen() {
     }
 
     setBusy(true);
-    const { error: otpErr } = await supabase.auth.signInWithOtp({ phone: fullPhone });
+    const { error: otpErr } = await supabase.auth.signInWithOtp({
+      phone: fullPhone,
+      options: {
+        shouldCreateUser: true,
+        channel: 'sms',
+      },
+    });
     setBusy(false);
     if (otpErr) {
-      setError(otpErr.message);
+      setError(formatOtpError(otpErr.message));
       return;
     }
     setOtpSent(true);
-    setNotice(t(lang, 'otpSentNotice'));
+    setOtp('');
+    setResendCooldown(60);
+    setNotice(`${t(lang, 'otpSentNotice')} (${fullPhone})`);
   }
 
   async function handleVerifyOtp() {
@@ -214,22 +266,29 @@ export default function MobileLoginScreen() {
     const supabase = getSupabaseClient();
     if (!supabase) return;
 
+    const cleanOtp = otp.replace(/\D/g, '').trim();
+    if (cleanOtp.length !== 6) {
+      setError('Please enter the 6-digit OTP sent to your mobile number.');
+      return;
+    }
+
     const fullPhone = combineE164Phone(phoneDialCode, phoneDigits);
     setBusy(true);
     const { data, error: verifyErr } = await supabase.auth.verifyOtp({
       phone: fullPhone,
-      token: otp.trim(),
+      token: cleanOtp,
       type: 'sms',
     });
     setBusy(false);
 
     if (verifyErr) {
-      setError(verifyErr.message);
+      setError(formatOtpError(verifyErr.message));
       return;
     }
 
-    if (data.user) {
-      await routeAfterSignIn(data.user.id);
+    const userId = data.user?.id ?? data.session?.user?.id;
+    if (userId) {
+      await routeAfterSignIn(userId);
     }
   }
 
@@ -264,14 +323,16 @@ export default function MobileLoginScreen() {
 
           <View style={styles.card}>
             <Text style={styles.title}>
-              {authMode === 'signup' ? 'Create Account' : t(lang, 'signIn')}
+              {authTab === 'email' && authMode === 'signup' ? 'Create Account' : t(lang, 'signIn')}
             </Text>
             <Text style={styles.subtitle}>
               {safeNext
                 ? 'Sign in or create an account to continue right where you left off.'
-                : authMode === 'signup'
-                  ? 'Create a Khetrio account to book nearby machinery or list your own.'
-                  : 'Sign in with Google, Email, or Mobile OTP.'}
+                : authTab === 'phone'
+                  ? 'Enter your mobile number to receive a 6-digit SMS OTP for instant Sign In or Sign Up.'
+                  : authMode === 'signup'
+                    ? 'Create a Khetrio account to book nearby machinery or list your own.'
+                    : 'Sign in with Google, Email, or Mobile OTP.'}
             </Text>
 
             {!configured && (
@@ -431,9 +492,15 @@ export default function MobileLoginScreen() {
                 <Text style={styles.label}>{t(lang, 'phoneLabel')}</Text>
                 <CountryCodePhoneInput
                   dialCode={phoneDialCode}
-                  onDialCodeChange={setPhoneDialCode}
+                  onDialCodeChange={(code) => {
+                    setPhoneDialCode(code);
+                    if (otpSent) setOtpSent(false);
+                  }}
                   nationalNumber={phoneDigits}
-                  onNationalNumberChange={setPhoneDigits}
+                  onNationalNumberChange={(val) => {
+                    setPhoneDigits(val);
+                    if (otpSent) setOtpSent(false);
+                  }}
                   placeholder={t(lang, 'phonePlaceholder')}
                   modalTitle={t(lang, 'selectCountryCode')}
                 />
@@ -442,12 +509,41 @@ export default function MobileLoginScreen() {
                     <Text style={styles.label}>{t(lang, 'otpLabel')}</Text>
                     <TextInput
                       value={otp}
-                      onChangeText={setOtp}
-                      placeholder="123456"
+                      onChangeText={(val) => setOtp(val.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="6-digit OTP"
                       placeholderTextColor={colors.sage600}
                       keyboardType="number-pad"
-                      style={styles.input}
+                      maxLength={6}
+                      autoComplete="sms-otp"
+                      textContentType="oneTimeCode"
+                      style={[styles.input, styles.otpInput]}
                     />
+                    <View style={styles.otpActionRow}>
+                      <Pressable
+                        onPress={() => {
+                          setOtpSent(false);
+                          setOtp('');
+                          setNotice(null);
+                        }}
+                        style={styles.linkBtn}
+                      >
+                        <Text style={styles.linkBtnText}>Change number</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={handleSendOtp}
+                        disabled={busy || resendCooldown > 0}
+                        style={styles.linkBtn}
+                      >
+                        <Text
+                          style={[
+                            styles.linkBtnText,
+                            resendCooldown > 0 && styles.linkBtnDisabled,
+                          ]}
+                        >
+                          {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
+                        </Text>
+                      </Pressable>
+                    </View>
                   </>
                 )}
                 <Pressable
@@ -558,6 +654,29 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     fontSize: 16,
     color: colors.ink900,
+  },
+  otpInput: {
+    letterSpacing: 6,
+    fontSize: 20,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  otpActionRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  linkBtn: {
+    minHeight: 36,
+    justifyContent: 'center',
+  },
+  linkBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.forest700,
+  },
+  linkBtnDisabled: {
+    color: colors.sage600,
   },
   primaryBtn: {
     minHeight: 52,

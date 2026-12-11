@@ -44,6 +44,20 @@ export function splitE164Phone(value: string | null | undefined): {
     }
   }
 
+  // Supabase Auth often stores user.phone without the leading "+" (e.g. "919876543210")
+  if (!cleaned.startsWith('+')) {
+    const digitsOnly = cleaned.replace(/\D/g, '');
+    for (const entry of sortedCodes) {
+      const codeDigits = entry.code.slice(1);
+      if (digitsOnly.startsWith(codeDigits) && digitsOnly.length >= codeDigits.length + 7) {
+        return {
+          dialCode: entry.code,
+          nationalNumber: digitsOnly.slice(codeDigits.length),
+        };
+      }
+    }
+  }
+
   if (cleaned.startsWith('+')) {
     const match = cleaned.match(/^(\+\d{1,3})(\d*)$/);
     if (match) {

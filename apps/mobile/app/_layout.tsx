@@ -117,6 +117,7 @@ function RootNavigator() {
         }}
       >
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="auth/callback" options={{ headerShown: false }} />
         <Stack.Screen name="login" options={{ title: 'Sign In' }} />
         <Stack.Screen name="onboarding" options={{ title: 'Complete Profile' }} />
         <Stack.Screen name="equipment/[id]" options={{ title: 'Equipment Details' }} />

@@ -109,13 +109,23 @@ function buildWebLeafletSrcDoc(
   <script>
     const cfg = ${payload};
     const map = L.map('map', { zoomControl: true, attributionControl: true }).setView([cfg.center.lat, cfg.center.lng], 11);
-    const tileUrl = cfg.satellite
-      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-      : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-    L.tileLayer(tileUrl, {
-      maxZoom: 18,
-      attribution: cfg.satellite ? 'Esri World Imagery' : '&copy; OpenStreetMap'
-    }).addTo(map);
+    if (cfg.satellite) {
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 18,
+        attribution: 'Esri World Imagery'
+      }).addTo(map);
+      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png', {
+        subdomains: 'abcd',
+        maxZoom: 19,
+        attribution: '&copy; CARTO'
+      }).addTo(map);
+    } else {
+      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+        subdomains: 'abcd',
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap &copy; CARTO'
+      }).addTo(map);
+    }
 
     L.circle([cfg.center.lat, cfg.center.lng], {
       radius: cfg.radiusKm * 1000,
