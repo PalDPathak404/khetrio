@@ -193,6 +193,23 @@ export default function HomeTabScreen() {
           ? 'નજીકનો નકશો'
           : 'Nearby Map';
 
+  const shortRoleLabel =
+    profile?.role === 'owner'
+      ? lang === 'mr'
+        ? 'मालक'
+        : lang === 'hi'
+          ? 'मालिक'
+          : lang === 'gu'
+            ? 'માલિક'
+            : 'Owner'
+      : lang === 'mr'
+        ? 'शेतकरी'
+        : lang === 'hi'
+          ? 'किसान'
+          : lang === 'gu'
+            ? 'ખેડૂત'
+            : 'Farmer';
+
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <ScrollView
@@ -241,22 +258,27 @@ export default function HomeTabScreen() {
             imageStyle={styles.heroImageRadius}
           >
             <LinearGradient
-              colors={['rgba(16, 57, 39, 0.42)', 'rgba(16, 57, 39, 0.88)', 'rgba(16, 57, 39, 0.98)']}
-              locations={[0, 0.55, 1]}
+              colors={['rgba(16, 57, 39, 0.28)', 'rgba(16, 57, 39, 0.78)', 'rgba(16, 57, 39, 0.96)']}
+              locations={[0, 0.52, 1]}
               style={styles.heroScrim}
             >
-              <View style={styles.heroBadgeRow}>
-                <Text style={styles.eyebrow}>{t(lang, 'homeEyebrow')}</Text>
+              <View style={styles.heroTopRow}>
+                <Text style={styles.eyebrow} numberOfLines={1} ellipsizeMode="tail">
+                  {t(lang, 'homeEyebrow')}
+                </Text>
                 {user && profile && (profile.role === 'farmer' || profile.role === 'owner') ? (
                   <Pressable
                     disabled={roleBusy}
                     onPress={() => void handleToggleRole()}
                     accessibilityRole="button"
+                    accessibilityLabel={
+                      profile.role === 'owner' ? t(lang, 'roleOwner') : t(lang, 'roleFarmer')
+                    }
                     style={styles.roleSwitchBtn}
                   >
-                    <Ionicons name="swap-horizontal" size={14} color={colors.ivory50} />
-                    <Text style={styles.roleSwitchText}>
-                      {profile.role === 'owner' ? t(lang, 'roleOwner') : t(lang, 'roleFarmer')}
+                    <Ionicons name="swap-horizontal" size={13} color={colors.ivory50} />
+                    <Text style={styles.roleSwitchText} numberOfLines={1}>
+                      {shortRoleLabel}
                     </Text>
                   </Pressable>
                 ) : !user ? (
@@ -265,59 +287,50 @@ export default function HomeTabScreen() {
                     accessibilityRole="button"
                     style={styles.roleSwitchBtn}
                   >
-                    <Ionicons name="log-in-outline" size={14} color={colors.ivory50} />
-                    <Text style={styles.roleSwitchText}>{t(lang, 'signIn')}</Text>
+                    <Ionicons name="log-in-outline" size={13} color={colors.ivory50} />
+                    <Text style={styles.roleSwitchText} numberOfLines={1}>
+                      {t(lang, 'signIn')}
+                    </Text>
                   </Pressable>
                 ) : null}
               </View>
 
               <Text style={styles.heroTitle}>{t(lang, 'homeHeading')}</Text>
-              <Text style={styles.heroSubtitle}>{t(lang, 'homeIntro')}</Text>
 
-              {/* 56dp Harvest Gold Voice Search Primary Action */}
-              <Pressable
-                onPress={() => router.push(`/(tabs)/explore?voice=${Date.now()}`)}
-                accessibilityRole="button"
-                style={({ pressed }) => [
-                  styles.voicePrimaryBtn,
-                  pressed && styles.pressedScale,
-                ]}
-              >
-                <View style={styles.voiceMicCircle}>
-                  <Ionicons name="mic" size={22} color={colors.ivory50} />
-                </View>
-                <View style={styles.voiceLabelCol}>
-                  <Text style={styles.voicePrimaryTitle}>{t(lang, 'voiceMicStart')}</Text>
-                  <Text style={styles.voicePrimaryHint} numberOfLines={1}>
-                    {t(lang, 'voiceSampleRotavation')}
-                  </Text>
-                </View>
-                <Ionicons name="arrow-forward" size={20} color={colors.ink900} />
-              </Pressable>
+              {/* Unified Primary Action Bar: Harvest Gold Voice Search + Quick Map Pin */}
+              <View style={styles.heroActionRow}>
+                <Pressable
+                  onPress={() => router.push(`/(tabs)/explore?voice=${Date.now()}`)}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.voicePrimaryBtn,
+                    pressed && styles.pressedScale,
+                  ]}
+                >
+                  <View style={styles.voiceMicCircle}>
+                    <Ionicons name="mic" size={20} color={colors.ivory50} />
+                  </View>
+                  <View style={styles.voiceLabelCol}>
+                    <Text style={styles.voicePrimaryTitle} numberOfLines={1}>
+                      {t(lang, 'voiceMicStart')}
+                    </Text>
+                    <Text style={styles.voicePrimaryHint} numberOfLines={1}>
+                      {t(lang, 'voiceSampleRotavation')}
+                    </Text>
+                  </View>
+                  <Ionicons name="arrow-forward" size={18} color={colors.ink900} />
+                </Pressable>
 
-              {/* Quick Secondary Row: Live GPS Map & Browse All */}
-              <View style={styles.heroSecondaryRow}>
                 <Pressable
                   onPress={() => router.push('/(tabs)/explore?view=map')}
                   accessibilityRole="button"
+                  accessibilityLabel={liveMapLabel}
                   style={({ pressed }) => [
-                    styles.heroSecondaryBtn,
+                    styles.heroMapBtn,
                     pressed && styles.pressedScale,
                   ]}
                 >
-                  <Ionicons name="map" size={18} color={colors.gold500} />
-                  <Text style={styles.heroSecondaryText}>{liveMapLabel}</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => router.push('/(tabs)/explore')}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [
-                    styles.heroSecondaryBtn,
-                    pressed && styles.pressedScale,
-                  ]}
-                >
-                  <Ionicons name="search" size={18} color={colors.ivory50} />
-                  <Text style={styles.heroSecondaryText}>{t(lang, 'tabExplore')}</Text>
+                  <Ionicons name="map" size={22} color={colors.gold500} />
                 </Pressable>
               </View>
             </LinearGradient>
@@ -531,83 +544,84 @@ const styles = StyleSheet.create({
   heroImage: { width: '100%' },
   heroImageRadius: { borderRadius: 22 },
   heroScrim: {
-    padding: spacing.lg,
-    paddingTop: 22,
-    gap: spacing.md,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 18,
+    gap: 16,
   },
-  heroBadgeRow: {
+  heroTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    gap: spacing.sm,
+    gap: 10,
   },
   eyebrow: {
     color: '#F2C166',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 0.6,
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
     flex: 1,
   },
   roleSwitchBtn: {
-    minHeight: 34,
-    paddingHorizontal: 11,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    minHeight: 30,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    backgroundColor: 'rgba(16, 57, 39, 0.55)',
     borderWidth: 1,
-    borderColor: 'rgba(251, 249, 244, 0.28)',
+    borderColor: 'rgba(251, 249, 244, 0.3)',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    flexShrink: 0,
   },
   roleSwitchText: { color: colors.ivory50, fontSize: 12, fontWeight: '700' },
   heroTitle: {
     color: colors.ivory50,
-    fontSize: 30,
+    fontSize: 28,
     fontWeight: '800',
-    letterSpacing: -0.6,
-    lineHeight: 35,
+    letterSpacing: -0.5,
+    lineHeight: 34,
+    marginTop: 4,
   },
-  heroSubtitle: {
-    color: 'rgba(251, 249, 244, 0.9)',
-    fontSize: 15,
-    lineHeight: 22,
-  },
-  voicePrimaryBtn: {
-    minHeight: 62,
-    backgroundColor: colors.gold500,
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+  heroActionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
+  },
+  voicePrimaryBtn: {
+    flex: 1,
+    minHeight: 56,
+    backgroundColor: colors.gold500,
+    borderRadius: 15,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     elevation: 2,
   },
   voiceMicCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     backgroundColor: colors.forest900,
     alignItems: 'center',
     justifyContent: 'center',
   },
   voiceLabelCol: { flex: 1, gap: 1 },
-  voicePrimaryTitle: { color: colors.ink900, fontSize: 16, fontWeight: '800' },
-  voicePrimaryHint: { color: '#3E2B07', fontSize: 13, fontWeight: '600' },
-  heroSecondaryRow: { flexDirection: 'row', gap: 10 },
-  heroSecondaryBtn: {
-    flex: 1,
-    minHeight: 46,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  voicePrimaryTitle: { color: colors.ink900, fontSize: 15, fontWeight: '800' },
+  voicePrimaryHint: { color: '#3E2B07', fontSize: 12, fontWeight: '600' },
+  heroMapBtn: {
+    width: 56,
+    height: 56,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(251, 249, 244, 0.25)',
-    flexDirection: 'row',
+    borderColor: 'rgba(251, 249, 244, 0.28)',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
   },
-  heroSecondaryText: { color: colors.ivory50, fontSize: 14, fontWeight: '700' },
   errorText: {
     backgroundColor: colors.statusDangerBg,
     color: colors.statusDanger,

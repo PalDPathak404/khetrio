@@ -54,3 +54,8 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+
+# Local APK build output & temporary chat media
+dist-apk/
+public/assets/aistudio/
+
