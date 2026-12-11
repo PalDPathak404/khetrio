@@ -16,6 +16,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
   combineE164Phone,
   DEFAULT_DIAL_CODE,
+  LANGUAGE_LABELS,
   profileOnboardingSchema,
   splitE164Phone,
   t,
@@ -148,7 +149,7 @@ export default function MobileOnboardingScreen() {
         : parsed.data.role;
 
     setBusy(true);
-    const { error: profileErr } = await supabase.from('profiles').upsert({
+    const basePayload = {
       id: user.id,
       role: persistedRole,
       full_name: parsed.data.full_name,
@@ -156,7 +157,18 @@ export default function MobileOnboardingScreen() {
       taluka: parsed.data.taluka,
       district: parsed.data.district,
       preferred_language: parsed.data.preferred_language,
-    });
+    };
+
+    let { error: profileErr } = await supabase.from('profiles').upsert(basePayload);
+
+    // Graceful fallback if SQL migration 0012 (adding 'mr' to preferred_lang enum) hasn't been run yet
+    if (profileErr && parsed.data.preferred_language === 'mr') {
+      const retry = await supabase.from('profiles').upsert({
+        ...basePayload,
+        preferred_language: 'en',
+      });
+      profileErr = retry.error;
+    }
 
     if (profileErr) {
       setBusy(false);
@@ -244,16 +256,17 @@ export default function MobileOnboardingScreen() {
 
             <Text style={styles.label}>{t(lang, 'languageLabel')}</Text>
             <View style={styles.langRow}>
-              {(['gu', 'hi', 'en'] as PreferredLanguage[]).map((code) => {
+              {(['en', 'hi', 'mr', 'gu'] as PreferredLanguage[]).map((code) => {
                 const active = lang === code;
-                const label = code === 'gu' ? 'ગુજરાતી' : code === 'hi' ? 'हिन्दी' : 'English';
                 return (
                   <Pressable
                     key={code}
                     onPress={() => setLang(code)}
                     style={[styles.langChip, active && styles.langChipActive]}
                   >
-                    <Text style={[styles.langText, active && styles.langTextActive]}>{label}</Text>
+                    <Text style={[styles.langText, active && styles.langTextActive]}>
+                      {LANGUAGE_LABELS[code]}
+                    </Text>
                   </Pressable>
                 );
               })}

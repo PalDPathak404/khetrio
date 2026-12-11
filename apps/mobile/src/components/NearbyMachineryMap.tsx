@@ -138,23 +138,13 @@ export function NearbyMachineryMap({
     const isSatellite = ${isSatellite};
 
     const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([center.lat, center.lng], 11);
-    if (isSatellite) {
-      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-        maxZoom: 18,
-        attribution: 'Esri Imagery'
-      }).addTo(map);
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png', {
-        subdomains: 'abcd',
-        maxZoom: 19,
-        attribution: '&copy; CARTO'
-      }).addTo(map);
-    } else {
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-        subdomains: 'abcd',
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap &copy; CARTO'
-      }).addTo(map);
-    }
+    const tileUrl = isSatellite
+      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+      : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+    L.tileLayer(tileUrl, {
+      maxZoom: 18,
+      attribution: isSatellite ? 'Esri Imagery' : '&copy; OpenStreetMap',
+    }).addTo(map);
 
     // Search coverage circle
     const circle = L.circle([center.lat, center.lng], {

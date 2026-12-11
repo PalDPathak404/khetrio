@@ -29,6 +29,7 @@ interface VoiceDiscoveryBarProps {
     operation: FarmWorkOperation | null;
     category: EquipmentCategory | null;
     locationPresetId: string | null;
+    maxBudgetInr?: number | null;
   }) => void;
 }
 
@@ -51,11 +52,12 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
     setVoiceMessage(null);
     const result = parseVoiceDiscoveryQuery(text);
     setParsed(result);
-    if (result.operation || result.category || result.locationPresetId) {
+    if (result.operation || result.category || result.locationPresetId || result.maxBudgetInr) {
       onApply({
         operation: result.operation,
         category: result.category,
         locationPresetId: result.locationPresetId,
+        maxBudgetInr: result.maxBudgetInr,
       });
     } else {
       setVoiceMessage(t(lang, 'voiceNoMatch'));
@@ -79,7 +81,8 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
     }
 
     const recognition = new SpeechRec();
-    recognition.lang = lang === 'gu' ? 'gu-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN';
+    recognition.lang =
+      lang === 'mr' ? 'mr-IN' : lang === 'hi' ? 'hi-IN' : lang === 'gu' ? 'gu-IN' : 'en-IN';
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
 
@@ -92,9 +95,11 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
     recognition.onerror = (event) => {
       setListening(false);
       recognitionRef.current = null;
-      setVoiceMessage(event.error === 'not-allowed' || event.error === 'service-not-allowed'
-        ? t(lang, 'voiceMicPermission')
-        : t(lang, 'voiceMicError'));
+      setVoiceMessage(
+        event.error === 'not-allowed' || event.error === 'service-not-allowed'
+          ? t(lang, 'voiceMicPermission')
+          : t(lang, 'voiceMicError')
+      );
     };
     recognition.onend = () => {
       setListening(false);
@@ -113,24 +118,37 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
 
   useEffect(() => () => recognitionRef.current?.stop(), []);
 
+  const detectedParts: string[] = [];
+  if (parsed?.operation) detectedParts.push(`Task: ${parsed.operation}`);
+  if (parsed?.category) detectedParts.push(`Machine: ${parsed.category.replace(/_/g, ' ')}`);
+  if (parsed?.locationPresetId) detectedParts.push(`Village: ${parsed.locationPresetId}`);
+  if (parsed?.maxBudgetInr) detectedParts.push(`Max ₹${parsed.maxBudgetInr}/hr`);
+
   return (
     <section
       className="rounded-xl border p-5 space-y-4"
       style={{ backgroundColor: colors.ivory100, borderColor: colors.gold500 }}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-semibold">{t(lang, 'voiceSearchTitle')}</h2>
+        <div>
+          <h2 className="text-base font-bold" style={{ color: colors.forest900 }}>
+            {t(lang, 'voiceSearchTitle')}
+          </h2>
+          <p className="text-xs mt-0.5" style={{ color: colors.sage600 }}>
+            English · हिन्दी · मराठी · ગુજરાતી — try &ldquo;Rotavator under 1000 near Ribda&rdquo;
+          </p>
+        </div>
         <button
           type="button"
           onClick={handleMicClick}
           aria-pressed={listening}
-          className="min-h-[48px] rounded-lg px-5 py-3 text-base font-semibold"
+          className="min-h-[46px] rounded-lg px-5 py-2.5 text-sm sm:text-base font-bold transition-opacity hover:opacity-95"
           style={{
             backgroundColor: listening ? colors.gold500 : colors.forest700,
             color: listening ? colors.ink900 : colors.ivory50,
           }}
         >
-            {listening ? t(lang, 'voiceMicListening') : t(lang, 'voiceMicStart')}
+          {listening ? t(lang, 'voiceMicListening') : t(lang, 'voiceMicStart')}
         </button>
       </div>
 
@@ -139,19 +157,25 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
           type="text"
           value={transcript}
           onChange={(e) => setTranscript(e.target.value)}
-          placeholder="રીબડા પાસે રોટાવેટર જોઈએ / Seed drill near Shapar"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && transcript.trim()) {
+              e.preventDefault();
+              runParse(transcript);
+            }
+          }}
+          placeholder="Rotavator under 1000 near Ribda / शापर जवळ सीड ड्रिल / गोंडल के पास ट्रैक्टर"
           aria-label={t(lang, 'voiceSearchTitle')}
-          className="min-h-[44px] flex-1 min-w-[220px] rounded-lg border px-3 py-2 text-base"
+          className="min-h-[44px] flex-1 min-w-[220px] rounded-lg border px-3.5 py-2 text-base"
           style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
         />
         <button
           type="button"
           onClick={() => runParse(transcript)}
-          className="min-h-[44px] rounded-lg border px-4 py-2 text-base font-semibold"
+          className="min-h-[44px] rounded-lg border px-4 py-2 text-sm sm:text-base font-bold"
           style={{
             backgroundColor: colors.ivory50,
             borderColor: colors.forest700,
-            color: colors.ink900,
+            color: colors.forest900,
           }}
         >
           {t(lang, 'voiceApplyFilters')}
@@ -164,7 +188,7 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
             key={sample.id}
             type="button"
             onClick={() => runParse(sample.phrase)}
-            className="min-h-[44px] rounded-lg border px-3 py-2 text-sm font-medium"
+            className="min-h-[40px] rounded-lg border px-3 py-1.5 text-sm font-semibold transition-colors hover:opacity-90"
             style={{
               backgroundColor: colors.gold100,
               borderColor: colors.gold500,
@@ -184,35 +208,19 @@ export function VoiceDiscoveryBar({ lang, onApply }: VoiceDiscoveryBarProps) {
 
       {parsed && (
         <div
-          className="rounded-lg border p-3 flex flex-wrap items-center gap-2 text-sm"
+          className="rounded-lg border px-3.5 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
           style={{ backgroundColor: colors.ivory50, borderColor: colors.sage200 }}
         >
-          <span className="font-semibold">{t(lang, 'voiceDetectedLabel')}:</span>
-          {parsed.operation && (
-            <span
-              className="rounded-full px-3 py-1 font-semibold"
-              style={{ backgroundColor: colors.statusSuccessBg, color: colors.statusSuccess }}
-            >
-              Operation: {parsed.operation}
+          <span className="font-bold" style={{ color: colors.forest900 }}>
+            {t(lang, 'voiceDetectedLabel')}:
+          </span>
+          {detectedParts.length > 0 ? (
+            <span className="font-semibold tabular-nums" style={{ color: colors.statusSuccess }}>
+              {detectedParts.join(' · ')}
             </span>
+          ) : (
+            <span style={{ color: colors.sage600 }}>{t(lang, 'voiceNoMatch')}</span>
           )}
-          {parsed.category && (
-            <span
-              className="rounded-full px-3 py-1 font-semibold"
-              style={{ backgroundColor: colors.statusSuccessBg, color: colors.statusSuccess }}
-            >
-              Category: {parsed.category}
-            </span>
-          )}
-          {parsed.locationPresetId && (
-            <span
-              className="rounded-full px-3 py-1 font-semibold"
-              style={{ backgroundColor: colors.gold100, color: colors.ink900 }}
-            >
-              Village: {parsed.locationPresetId}
-            </span>
-          )}
-          {!parsed.operation && !parsed.locationPresetId && <span>{t(lang, 'voiceNoMatch')}</span>}
         </div>
       )}
     </section>

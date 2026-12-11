@@ -1,6 +1,6 @@
 export type UserRole = 'farmer' | 'owner' | 'coordinator' | 'admin';
 
-export type PreferredLanguage = 'gu' | 'hi' | 'en';
+export type PreferredLanguage = 'en' | 'hi' | 'mr' | 'gu';
 
 export type EquipmentCategory =
   | 'tractor'

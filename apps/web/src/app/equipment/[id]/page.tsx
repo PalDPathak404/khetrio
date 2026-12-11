@@ -230,7 +230,7 @@ export default async function EquipmentDetailPage({
     return {
       iso: dayStart.toISOString(),
       weekday: new Intl.DateTimeFormat(
-        lang === 'gu' ? 'gu-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN',
+        lang === 'mr' ? 'mr-IN' : lang === 'hi' ? 'hi-IN' : lang === 'gu' ? 'gu-IN' : 'en-IN',
         { timeZone: 'Asia/Kolkata', weekday: 'short' }
       ).format(dayStart),
       dayNum: new Intl.DateTimeFormat('en-IN', {
@@ -306,7 +306,13 @@ export default async function EquipmentDetailPage({
               }}
             >
               <p className="text-xs uppercase" style={{ color: colors.sage200 }}>
-                {lang === 'gu' ? 'કલાકનો દર' : lang === 'hi' ? 'प्रति घंटा दर' : 'Hourly Rate'}
+                {lang === 'mr'
+                  ? 'प्रति तास दर'
+                  : lang === 'hi'
+                    ? 'प्रति घंटा दर'
+                    : lang === 'gu'
+                      ? 'કલાકનો દર'
+                      : 'Hourly Rate'}
               </p>
               <p className="text-2xl font-bold">
                 {formatPaiseToInr(equipment.hourly_rate_paise)}

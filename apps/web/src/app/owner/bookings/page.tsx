@@ -32,7 +32,7 @@ import { createClient } from '@/lib/supabase/client';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
 
 function readCookieLang(): PreferredLanguage {
-  if (typeof document === 'undefined') return 'gu';
+  if (typeof document === 'undefined') return 'en';
   const match = document.cookie
     .split('; ')
     .find((row) => row.startsWith(`${LANGUAGE_COOKIE_NAME}=`));
@@ -49,7 +49,7 @@ function sanitizeWhatsappNumber(phone: string): string {
 
 export default function OwnerBookingsPage() {
   const configured = isSupabaseConfigured();
-  const [lang, setLang] = useState<PreferredLanguage>('gu');
+  const [lang, setLang] = useState<PreferredLanguage>('en');
   const [userId, setUserId] = useState<string | null>(null);
   const [role, setRole] = useState<UserRole | null>(null);
   const [bookings, setBookings] = useState<BookingWithEquipment[]>([]);

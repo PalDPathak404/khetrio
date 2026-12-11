@@ -22,7 +22,7 @@ import { createClient } from '@/lib/supabase/client';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
 
 function readCookieLang(): PreferredLanguage {
-  if (typeof document === 'undefined') return 'gu';
+  if (typeof document === 'undefined') return 'en';
   const match = document.cookie
     .split('; ')
     .find((row) => row.startsWith(`${LANGUAGE_COOKIE_NAME}=`));
@@ -37,7 +37,7 @@ interface FarmerProfileOption {
 
 export default function CoordinatorPage() {
   const configured = isSupabaseConfigured();
-  const [lang, setLang] = useState<PreferredLanguage>('gu');
+  const [lang, setLang] = useState<PreferredLanguage>('en');
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
   const [isCoordinatorOrAdmin, setIsCoordinatorOrAdmin] = useState(false);

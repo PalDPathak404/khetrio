@@ -20,7 +20,7 @@ type AuthMode = 'signin' | 'signup';
 type SignInMethod = 'email' | 'otp';
 
 function readCookieLang(): PreferredLanguage {
-  if (typeof document === 'undefined') return 'gu';
+  if (typeof document === 'undefined') return 'en';
   const match = document.cookie
     .split('; ')
     .find((row) => row.startsWith(`${LANGUAGE_COOKIE_NAME}=`));
@@ -57,7 +57,7 @@ function GoogleMark() {
 
 export default function LoginPage() {
   const router = useRouter();
-  const [lang, setLang] = useState<PreferredLanguage>('gu');
+  const [lang, setLang] = useState<PreferredLanguage>('en');
   const [mode, setMode] = useState<AuthMode>('signin');
   const [method, setMethod] = useState<SignInMethod>('email');
   const [nextPath, setNextPath] = useState<string | null>(null);

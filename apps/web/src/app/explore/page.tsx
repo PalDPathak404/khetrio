@@ -6,12 +6,16 @@ import { useRouter } from 'next/navigation';
 import {
   Bookmark,
   BookmarkCheck,
+  Check,
   List,
   MapPin,
   Radar,
+  Scale,
   ShieldCheck,
+  SlidersHorizontal,
   TrendingDown,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import {
   FARMWORK_OPERATIONS,
@@ -23,6 +27,7 @@ import {
   getAvailabilityPulseStatus,
   getIndiaDateInputValue,
   getLowestRatePaise,
+  recommendEquipment,
   t,
   type BookingStatus,
   type EquipmentCategory,
@@ -44,6 +49,7 @@ type SortMode = 'nearest' | 'lowest_rate' | 'reliability';
 type ViewMode = 'list' | 'radar';
 
 const RADIUS_OPTIONS = [10, 15, 25, 50] as const;
+const BUDGET_PRESETS_INR = [null, 700, 900, 1200, 1800] as const;
 const CATEGORY_OPTIONS: readonly EquipmentCategory[] = [
   'tractor',
   'rotavator',
@@ -58,7 +64,7 @@ const CATEGORY_OPTIONS: readonly EquipmentCategory[] = [
 ];
 
 function readCookieLang(): PreferredLanguage {
-  if (typeof document === 'undefined') return 'gu';
+  if (typeof document === 'undefined') return 'en';
   const match = document.cookie
     .split('; ')
     .find((row) => row.startsWith(`${LANGUAGE_COOKIE_NAME}=`));
@@ -115,7 +121,7 @@ function getOperationLabel(lang: PreferredLanguage, op: FarmWorkOperation): stri
 export default function ExplorePage() {
   const router = useRouter();
   const configured = isSupabaseConfigured();
-  const [lang, setLang] = useState<PreferredLanguage>('gu');
+  const [lang, setLang] = useState<PreferredLanguage>('en');
   const [userId, setUserId] = useState<string | null>(null);
   const [presetId, setPresetId] = useState<string>('ribda');
   const [radiusKm, setRadiusKm] = useState<number>(25);
@@ -124,8 +130,10 @@ export default function ExplorePage() {
   const [endTime, setEndTime] = useState('11:00');
   const [operation, setOperation] = useState<FarmWorkOperation | 'all'>('all');
   const [category, setCategory] = useState<EquipmentCategory | 'all'>('all');
+  const [maxBudgetInr, setMaxBudgetInr] = useState<number | null>(null);
   const [sortMode, setSortMode] = useState<SortMode>('nearest');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [compareIds, setCompareIds] = useState<string[]>([]);
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [gpsBusy, setGpsBusy] = useState(false);
   const [items, setItems] = useState<EquipmentListingItem[]>([]);
@@ -305,9 +313,14 @@ export default function ExplorePage() {
   const filteredItems = useMemo(() => {
     const opDef =
       operation === 'all' ? null : FARMWORK_OPERATIONS.find((o) => o.id === operation) ?? null;
+    const maxBudgetPaise = maxBudgetInr ? maxBudgetInr * 100 : null;
     const list = items.filter((item) => {
       if (category !== 'all' && item.category !== category) return false;
       if (opDef && !opDef.categories.includes(item.category)) return false;
+      if (maxBudgetPaise !== null) {
+        const effectiveRate = item.hourly_rate_paise ?? getLowestRatePaise(item);
+        if (effectiveRate > maxBudgetPaise) return false;
+      }
       return true;
     });
 
@@ -326,7 +339,30 @@ export default function ExplorePage() {
       }
       return a.distance_km - b.distance_km;
     });
-  }, [items, operation, category, sortMode, ownerReliabilityMap]);
+  }, [items, operation, category, maxBudgetInr, sortMode, ownerReliabilityMap]);
+
+  const recommendations = useMemo(
+    () =>
+      recommendEquipment(items, {
+        operation,
+        maxHourlyBudgetInr: maxBudgetInr,
+        preferVerified: true,
+      }).slice(0, 3),
+    [items, operation, maxBudgetInr]
+  );
+
+  const comparedItems = useMemo(
+    () => compareIds.map((id) => items.find((item) => item.id === id)).filter((x): x is EquipmentListingItem => Boolean(x)),
+    [compareIds, items]
+  );
+
+  const handleToggleCompare = (equipmentId: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(equipmentId)) return prev.filter((id) => id !== equipmentId);
+      if (prev.length >= 3) return [...prev.slice(1), equipmentId];
+      return [...prev, equipmentId];
+    });
+  };
 
   const handleToggleSave = async (equipmentId: string) => {
     if (!userId) {
@@ -344,7 +380,7 @@ export default function ExplorePage() {
     <main className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6 space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b pb-4" style={{ borderColor: colors.sage200 }}>
         <div>
-          <h1 className="text-2xl sm:text-3xl font-semibold" style={{ color: colors.forest900 }}>
+          <h1 className="text-2xl sm:text-3xl font-bold" style={{ color: colors.forest900 }}>
             {t(lang, 'exploreTitle')}
           </h1>
           <p className="mt-1 text-base" style={{ color: colors.sage600 }}>
@@ -408,17 +444,20 @@ export default function ExplorePage() {
 
       <VoiceDiscoveryBar
         lang={lang}
-        onApply={({ operation: op, category: cat, locationPresetId }) => {
+        onApply={({ operation: op, category: cat, locationPresetId, maxBudgetInr: budget }) => {
           if (op) setOperation(op);
           if (cat) setCategory(cat);
           if (locationPresetId) {
             setGpsCoords(null);
             setPresetId(locationPresetId);
           }
+          if (typeof budget === 'number' && budget > 0) {
+            setMaxBudgetInr(budget);
+          }
         }}
       />
 
-      {/* Filter Bar */}
+      {/* Filter Bar + Smart Budget Ceiling */}
       <section
         className="rounded-xl border p-5 space-y-4"
         style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
@@ -502,12 +541,13 @@ export default function ExplorePage() {
           </label>
         </div>
 
+        {/* Farm Task Buttons + Time Window */}
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <button
             type="button"
             onClick={() => setOperation('all')}
             aria-pressed={operation === 'all'}
-            className="min-h-[44px] rounded-lg border px-3.5 text-sm font-semibold"
+            className="min-h-[42px] rounded-lg border px-3.5 text-sm font-semibold"
             style={{
               backgroundColor: operation === 'all' ? colors.forest700 : colors.ivory50,
               borderColor: operation === 'all' ? colors.forest700 : colors.sage600,
@@ -524,7 +564,7 @@ export default function ExplorePage() {
                 type="button"
                 onClick={() => setOperation(op.id)}
                 aria-pressed={active}
-                className="min-h-[44px] rounded-lg border px-3.5 text-sm font-semibold"
+                className="min-h-[42px] rounded-lg border px-3.5 text-sm font-semibold"
                 style={{
                   backgroundColor: active ? colors.forest700 : colors.ivory50,
                   borderColor: active ? colors.forest700 : colors.sage600,
@@ -542,7 +582,7 @@ export default function ExplorePage() {
               value={startTime}
               onChange={(e) => setStartTime(e.target.value)}
               aria-label={t(lang, 'searchStartTime')}
-              className="min-h-[44px] rounded-lg border px-2.5 text-sm tabular-nums"
+              className="min-h-[42px] rounded-lg border px-2.5 text-sm tabular-nums"
               style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
             />
             <span className="text-sm" style={{ color: colors.sage600 }}>–</span>
@@ -551,10 +591,51 @@ export default function ExplorePage() {
               value={endTime}
               onChange={(e) => setEndTime(e.target.value)}
               aria-label={t(lang, 'searchEndTime')}
-              className="min-h-[44px] rounded-lg border px-2.5 text-sm tabular-nums"
+              className="min-h-[42px] rounded-lg border px-2.5 text-sm tabular-nums"
               style={{ backgroundColor: colors.ivory50, borderColor: colors.sage600 }}
             />
           </div>
+        </div>
+
+        {/* Budget Ceiling Selector */}
+        <div
+          className="flex flex-wrap items-center gap-2 pt-3 border-t"
+          style={{ borderColor: colors.sage200 }}
+        >
+          <span className="inline-flex items-center gap-1.5 text-sm font-bold mr-1" style={{ color: colors.forest900 }}>
+            <SlidersHorizontal className="w-4 h-4" style={{ color: colors.gold500 }} aria-hidden="true" />
+            <span>{t(lang, 'budgetCeilingLabel')}:</span>
+          </span>
+          {BUDGET_PRESETS_INR.map((limit) => {
+            const active = maxBudgetInr === limit;
+            return (
+              <button
+                key={limit ?? 'any'}
+                type="button"
+                onClick={() => setMaxBudgetInr(limit)}
+                aria-pressed={active}
+                className="min-h-[38px] rounded-lg border px-3 text-sm font-semibold tabular-nums transition-colors"
+                style={{
+                  backgroundColor: active ? colors.gold500 : colors.ivory50,
+                  borderColor: active ? colors.gold500 : colors.sage200,
+                  color: active ? colors.ink900 : colors.forest900,
+                }}
+              >
+                {limit === null ? t(lang, 'anyBudget') : `≤ ₹${limit}/hr`}
+              </button>
+            );
+          })}
+          {maxBudgetInr !== null && !BUDGET_PRESETS_INR.includes(maxBudgetInr as 700 | 900 | 1200 | 1800) && (
+            <button
+              type="button"
+              onClick={() => setMaxBudgetInr(null)}
+              className="min-h-[38px] inline-flex items-center gap-1 rounded-lg border px-3 text-sm font-bold tabular-nums"
+              style={{ backgroundColor: colors.gold500, borderColor: colors.gold500, color: colors.ink900 }}
+            >
+              <span>≤ ₹{maxBudgetInr}/hr</span>
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         {!requestedTimeRange && (
@@ -564,13 +645,233 @@ export default function ExplorePage() {
         )}
       </section>
 
+      {/* Intelligent Task & Budget Recommendations Strip */}
+      {!loading && recommendations.length > 0 && (
+        <section
+          className="rounded-2xl border p-5 space-y-4"
+          style={{ backgroundColor: colors.forest900, borderColor: colors.forest700, color: colors.ivory50 }}
+          aria-labelledby="smart-advisor-heading"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 id="smart-advisor-heading" className="text-lg sm:text-xl font-bold" style={{ color: colors.gold100 }}>
+                {t(lang, 'smartAdvisorTitle')}
+              </h2>
+              <p className="text-sm mt-0.5" style={{ color: colors.sage200 }}>
+                {t(lang, 'smartAdvisorSubtitle')}
+                {operation !== 'all' ? ` · ${getOperationLabel(lang, operation)}` : ''}
+                {maxBudgetInr ? ` · ≤ ₹${maxBudgetInr}/hr` : ''}
+              </p>
+            </div>
+            <span className="text-xs font-mono uppercase tracking-wider" style={{ color: colors.gold500 }}>
+              Top {recommendations.length} matches
+            </span>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-3">
+            {recommendations.map((rec, idx) => {
+              const inCompare = compareIds.includes(rec.item.id);
+              return (
+                <div
+                  key={rec.item.id}
+                  className="rounded-xl border p-4 flex flex-col justify-between gap-3"
+                  style={{
+                    backgroundColor: 'rgba(251, 249, 244, 0.06)',
+                    borderColor: idx === 0 ? colors.gold500 : 'rgba(220, 229, 221, 0.22)',
+                  }}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs font-mono">
+                      <span style={{ color: colors.gold500 }}>#{idx + 1} · {rec.matchScore}% match</span>
+                      <span style={{ color: colors.sage200 }}>{rec.item.distance_km.toFixed(1)} km</span>
+                    </div>
+                    <h3 className="text-base font-bold leading-snug" style={{ color: colors.ivory50 }}>
+                      {rec.item.title}
+                    </h3>
+                    <p className="text-xs leading-relaxed" style={{ color: colors.sage200 }}>
+                      {rec.reasons.join(' · ')}
+                    </p>
+                  </div>
+
+                  <div className="space-y-2.5 pt-2 border-t" style={{ borderColor: 'rgba(220, 229, 221, 0.16)' }}>
+                    <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                      <span className="text-lg font-bold" style={{ color: colors.gold100 }}>
+                        {formatPaiseToInr(rec.item.hourly_rate_paise ?? getLowestRatePaise(rec.item))}
+                        <span className="text-xs font-normal opacity-80">{t(lang, 'perHour')}</span>
+                      </span>
+                      <span className="text-xs" style={{ color: colors.sage200 }}>
+                        3h est: {formatPaiseToInr(rec.estimatedThreeHourAllInPaise)}
+                      </span>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCompare(rec.item.id)}
+                        className="min-h-[38px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1"
+                        style={{
+                          backgroundColor: inCompare ? colors.gold500 : 'transparent',
+                          borderColor: inCompare ? colors.gold500 : 'rgba(220,229,221,0.35)',
+                          color: inCompare ? colors.ink900 : colors.ivory50,
+                        }}
+                      >
+                        <Scale className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{inCompare ? t(lang, 'compareAdded') : t(lang, 'compareAdd')}</span>
+                      </button>
+                      <Link
+                        href={`/equipment/${rec.item.id}/book?date=${dateStr}&start=${startTime}&end=${endTime}`}
+                        className="min-h-[38px] flex-1 inline-flex items-center justify-center rounded-lg px-3 text-xs font-bold"
+                        style={{ backgroundColor: colors.gold500, color: colors.ink900 }}
+                      >
+                        {t(lang, 'requestBooking')}
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Side-by-Side Equipment Comparison Matrix */}
+      {comparedItems.length > 0 && (
+        <section
+          className="rounded-2xl border p-5 space-y-4 shadow-sm"
+          style={{ backgroundColor: colors.ivory50, borderColor: colors.gold500 }}
+          aria-labelledby="compare-matrix-heading"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Scale className="w-5 h-5" style={{ color: colors.forest700 }} aria-hidden="true" />
+              <h2 id="compare-matrix-heading" className="text-lg font-bold" style={{ color: colors.forest900 }}>
+                {t(lang, 'compareTitle')} ({comparedItems.length}/3)
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCompareIds([])}
+              className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border px-3 text-xs font-bold"
+              style={{ borderColor: colors.sage600, color: colors.forest900 }}
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{t(lang, 'compareClear')}</span>
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm tabular-nums">
+              <thead>
+                <tr className="border-b" style={{ borderColor: colors.sage200 }}>
+                  <th className="py-2.5 pr-4 font-bold text-xs uppercase tracking-wide" style={{ color: colors.sage600 }}>
+                    Specification
+                  </th>
+                  {comparedItems.map((item) => (
+                    <th key={item.id} className="py-2.5 px-3 min-w-[190px] align-top">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-base leading-snug" style={{ color: colors.forest900 }}>
+                            {item.title}
+                          </p>
+                          <p className="text-xs font-medium mt-0.5" style={{ color: colors.sage600 }}>
+                            {item.village}, {item.taluka}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleCompare(item.id)}
+                          aria-label={`Remove ${item.title}`}
+                          className="p-1 rounded hover:bg-black/5"
+                          style={{ color: colors.sage600 }}
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: colors.sage200 }}>
+                <tr>
+                  <td className="py-2.5 pr-4 font-semibold" style={{ color: colors.sage600 }}>Hourly Rate</td>
+                  {comparedItems.map((item) => (
+                    <td key={item.id} className="py-2.5 px-3 font-bold text-base" style={{ color: colors.forest900 }}>
+                      {item.hourly_rate_paise ? `${formatPaiseToInr(item.hourly_rate_paise)}${t(lang, 'perHour')}` : '—'}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td className="py-2.5 pr-4 font-semibold" style={{ color: colors.sage600 }}>Per-Acre Rate</td>
+                  {comparedItems.map((item) => (
+                    <td key={item.id} className="py-2.5 px-3 font-semibold">
+                      {item.per_acre_rate_paise ? `${formatPaiseToInr(item.per_acre_rate_paise)}${t(lang, 'perAcre')}` : '—'}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td className="py-2.5 pr-4 font-semibold" style={{ color: colors.sage600 }}>{t(lang, 'deliveryFeeLabel')}</td>
+                  {comparedItems.map((item) => (
+                    <td key={item.id} className="py-2.5 px-3 font-semibold">
+                      {formatPaiseToInr(item.delivery_fee_paise)}
+                    </td>
+                  ))}
+                </tr>
+                <tr style={{ backgroundColor: colors.ivory100 }}>
+                  <td className="py-2.5 pr-4 font-bold" style={{ color: colors.forest900 }}>Est. 3-Hr All-In</td>
+                  {comparedItems.map((item) => {
+                    const base = item.hourly_rate_paise ?? getLowestRatePaise(item);
+                    const total = base * 3 + item.delivery_fee_paise;
+                    return (
+                      <td key={item.id} className="py-2.5 px-3 font-bold text-base" style={{ color: colors.forest900 }}>
+                        {formatPaiseToInr(total)}
+                      </td>
+                    );
+                  })}
+                </tr>
+                <tr>
+                  <td className="py-2.5 pr-4 font-semibold" style={{ color: colors.sage600 }}>Distance &amp; HP</td>
+                  {comparedItems.map((item) => (
+                    <td key={item.id} className="py-2.5 px-3">
+                      {item.distance_km.toFixed(1)} km · {item.horsepower ? `${item.horsepower} HP` : 'Standard'}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td className="py-2.5 pr-4 font-semibold" style={{ color: colors.sage600 }}>Terms &amp; Trust</td>
+                  {comparedItems.map((item) => (
+                    <td key={item.id} className="py-2.5 px-3 text-xs font-semibold">
+                      {item.operator_included ? t(lang, 'operatorIncluded') : t(lang, 'fuelExtra')} ·{' '}
+                      {item.equipment_verified_at ? t(lang, 'verifiedBadge') : t(lang, 'pendingVerificationBadge')}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td className="py-3 pr-4" />
+                  {comparedItems.map((item) => (
+                    <td key={item.id} className="py-3 px-3">
+                      <Link
+                        href={`/equipment/${item.id}/book?date=${dateStr}&start=${startTime}&end=${endTime}`}
+                        className="min-h-[40px] w-full inline-flex items-center justify-center rounded-lg px-3 py-2 text-sm font-bold"
+                        style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+                      >
+                        {t(lang, 'requestBooking')}
+                      </Link>
+                    </td>
+                  ))}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {/* Results Header */}
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="text-base font-semibold tabular-nums" style={{ color: colors.forest900 }}>
+        <p className="text-base font-bold tabular-nums" style={{ color: colors.forest900 }}>
           {loading ? t(lang, 'searchLoading') : `${filteredItems.length} ${t(lang, 'machinesFound')}`}
         </p>
-        <p className="text-sm" style={{ color: colors.sage600 }}>
+        <p className="text-sm tabular-nums" style={{ color: colors.sage600 }}>
           {selectedPreset.village}, {selectedPreset.taluka} · {radiusKm} km
+          {maxBudgetInr ? ` · ≤ ₹${maxBudgetInr}/hr` : ''}
         </p>
       </div>
 
@@ -590,16 +891,28 @@ export default function ExplorePage() {
           style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
         >
           <p className="text-lg font-medium">{t(lang, 'noEquipmentFound')}</p>
-          {radiusKm < 50 && (
-            <button
-              type="button"
-              onClick={() => setRadiusKm(50)}
-              className="min-h-[48px] rounded-lg px-5 py-2.5 text-base font-semibold"
-              style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
-            >
-              {t(lang, 'expandRadius')}
-            </button>
-          )}
+          <div className="flex flex-wrap justify-center gap-3">
+            {maxBudgetInr !== null && (
+              <button
+                type="button"
+                onClick={() => setMaxBudgetInr(null)}
+                className="min-h-[44px] rounded-lg border px-4 py-2 text-sm font-bold"
+                style={{ borderColor: colors.forest700, color: colors.forest900 }}
+              >
+                {t(lang, 'anyBudget')}
+              </button>
+            )}
+            {radiusKm < 50 && (
+              <button
+                type="button"
+                onClick={() => setRadiusKm(50)}
+                className="min-h-[44px] rounded-lg px-5 py-2 text-sm font-bold"
+                style={{ backgroundColor: colors.forest700, color: colors.ivory50 }}
+              >
+                {t(lang, 'expandRadius')}
+              </button>
+            )}
+          </div>
         </section>
       ) : viewMode === 'radar' ? (
         <VillageRadarMap
@@ -621,6 +934,7 @@ export default function ExplorePage() {
             const fairRate = computeFairRateComparison(item, items);
             const reliability = ownerReliabilityMap.get(item.owner_id);
             const isSaved = savedIds.includes(item.id);
+            const isCompared = compareIds.includes(item.id);
             const fairRateLabel =
               fairRate?.badge === 'below_avg'
                 ? t(lang, 'fairRateBelow')
@@ -631,8 +945,11 @@ export default function ExplorePage() {
             return (
               <article
                 key={item.id}
-                className="rounded-xl border p-5 flex flex-col justify-between gap-4"
-                style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+                className="rounded-xl border p-5 flex flex-col justify-between gap-4 transition-shadow hover:shadow-sm"
+                style={{
+                  backgroundColor: colors.ivory100,
+                  borderColor: isCompared ? colors.gold500 : colors.sage200,
+                }}
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
@@ -644,7 +961,7 @@ export default function ExplorePage() {
                         <span aria-hidden="true">·</span>
                         <span className="tabular-nums">{item.distance_km.toFixed(1)} km</span>
                       </p>
-                      <h2 className="mt-1 text-xl font-semibold" style={{ color: colors.forest900 }}>
+                      <h2 className="mt-1 text-xl font-bold" style={{ color: colors.forest900 }}>
                         {item.title}
                       </h2>
                       <p className="text-sm flex items-center gap-1.5 mt-0.5" style={{ color: colors.sage600 }}>
@@ -655,20 +972,40 @@ export default function ExplorePage() {
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleSave(item.id)}
-                      aria-pressed={isSaved}
-                      aria-label={isSaved ? t(lang, 'savedEquipment') : t(lang, 'saveEquipment')}
-                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border shrink-0"
-                      style={{
-                        backgroundColor: isSaved ? colors.gold100 : colors.ivory50,
-                        borderColor: isSaved ? colors.gold500 : colors.sage200,
-                        color: colors.forest900,
-                      }}
-                    >
-                      {isSaved ? <BookmarkCheck className="w-5 h-5" /> : <Bookmark className="w-5 h-5" />}
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCompare(item.id)}
+                        aria-pressed={isCompared}
+                        title={isCompared ? t(lang, 'compareAdded') : t(lang, 'compareAdd')}
+                        className="min-h-[44px] px-2.5 inline-flex items-center justify-center gap-1 rounded-lg border text-xs font-bold"
+                        style={{
+                          backgroundColor: isCompared ? colors.forest900 : colors.ivory50,
+                          borderColor: isCompared ? colors.forest900 : colors.sage200,
+                          color: isCompared ? colors.gold100 : colors.forest900,
+                        }}
+                      >
+                        {isCompared ? <Check className="w-4 h-4" /> : <Scale className="w-4 h-4" />}
+                        <span className="hidden sm:inline">
+                          {isCompared ? t(lang, 'compareAdded') : t(lang, 'compareAdd')}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleSave(item.id)}
+                        aria-pressed={isSaved}
+                        aria-label={isSaved ? t(lang, 'savedEquipment') : t(lang, 'saveEquipment')}
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border shrink-0"
+                        style={{
+                          backgroundColor: isSaved ? colors.gold100 : colors.ivory50,
+                          borderColor: isSaved ? colors.gold500 : colors.sage200,
+                          color: colors.forest900,
+                        }}
+                      >
+                        {isSaved ? <BookmarkCheck className="w-5 h-5" /> : <Bookmark className="w-5 h-5" />}
+                      </button>
+                    </div>
                   </div>
 
                   {/* Key Rates */}

@@ -50,7 +50,7 @@ const FARMWORK_CARDS: readonly {
 
 export default async function HomePage() {
   const cookieStore = await cookies();
-  let lang: PreferredLanguage = normalizeLanguage(cookieStore.get(LANGUAGE_COOKIE_NAME)?.value);
+  const lang: PreferredLanguage = normalizeLanguage(cookieStore.get(LANGUAGE_COOKIE_NAME)?.value);
   const configured = isSupabaseConfigured();
   let userId: string | null = null;
   let userLabel: string | null = null;
@@ -111,9 +111,6 @@ export default async function HomePage() {
         const { data } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
         if (data) {
           profile = data as Profile;
-          if (!cookieStore.get(LANGUAGE_COOKIE_NAME)?.value) {
-            lang = normalizeLanguage(profile.preferred_language);
-          }
         }
       }
     }
@@ -123,14 +120,22 @@ export default async function HomePage() {
     profile?.role === 'coordinator' || profile?.role === 'admin';
 
   const liveMapLabel =
-    lang === 'gu' ? 'લાઇવ નકશો ખોલો' : lang === 'hi' ? 'लाइव मैप खोलें' : 'Open Live Map';
+    lang === 'mr'
+      ? 'लाइव्ह नकाशा उघडा'
+      : lang === 'hi'
+        ? 'लाइव मैप खोलें'
+        : lang === 'gu'
+          ? 'લાઇવ નકશો ખોલો'
+          : 'Open Live Map';
 
   const nearbySectionTitle =
-    lang === 'gu'
-      ? 'નજીકમાં ઉપલબ્ધ યંત્રો'
+    lang === 'mr'
+      ? 'तुमच्या जवळ उपलब्ध यंत्रे'
       : lang === 'hi'
         ? 'नज़दीक उपलब्ध मशीनें'
-        : 'Available Near You';
+        : lang === 'gu'
+          ? 'નજીકમાં ઉપલબ્ધ યંત્રો'
+          : 'Available Near You';
 
   return (
     <main className="mx-auto max-w-[1200px] px-4 py-6 sm:px-6 sm:py-8 space-y-10">
@@ -513,7 +518,7 @@ export default async function HomePage() {
             </span>
             <span className="inline-flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4" style={{ color: colors.statusSuccess }} aria-hidden="true" />
-              Gujarati &amp; Hindi Voice Search
+              English, Hindi &amp; Marathi Voice Search
             </span>
             <span className="inline-flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4" style={{ color: colors.statusSuccess }} aria-hidden="true" />

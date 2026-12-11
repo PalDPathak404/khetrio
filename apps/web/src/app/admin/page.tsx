@@ -65,7 +65,7 @@ type RoleFilter = 'all' | UserRole;
 const ALL_ROLES: UserRole[] = ['farmer', 'owner', 'coordinator', 'admin'];
 
 function readLanguage(): PreferredLanguage {
-  if (typeof document === 'undefined') return 'gu';
+  if (typeof document === 'undefined') return 'en';
   const value = document.cookie
     .split('; ')
     .find((row) => row.startsWith(`${LANGUAGE_COOKIE_NAME}=`));
@@ -117,7 +117,7 @@ function getRoleBadgeStyle(role: UserRole): { backgroundColor: string; color: st
 }
 
 export default function AdminPage() {
-  const [lang, setLang] = useState<PreferredLanguage>('gu');
+  const [lang, setLang] = useState<PreferredLanguage>('en');
   const [loading, setLoading] = useState(true);
   const [isAdmin, setIsAdmin] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);

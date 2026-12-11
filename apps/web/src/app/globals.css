@@ -21,10 +21,21 @@ body {
   margin: 0;
   background: var(--ivory);
   color: var(--ink);
-  font-family: "Noto Sans Gujarati", "Noto Sans Devanagari", "Aptos", system-ui, sans-serif;
+  font-family: var(--font-sans), var(--font-devanagari), "Noto Sans Gujarati", system-ui, sans-serif;
   font-size: 16px;
   line-height: 1.55;
   text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, .font-serif, .font-display {
+  font-family: var(--font-display), var(--font-devanagari), "Noto Sans Gujarati", system-ui, sans-serif;
+  letter-spacing: -0.02em;
+}
+.font-mono {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 a { color: inherit; }
 button, input, select { font: inherit; }
@@ -36,8 +47,8 @@ button, select, a { -webkit-tap-highlight-color: transparent; }
 .home-shell { width: min(1440px, 100%); margin-inline: auto; }
 .home-nav { min-height: 86px; display: flex; align-items: center; justify-content: space-between; gap: 24px; border-bottom: 1px solid var(--line); }
 .brand-lockup { display: inline-flex; align-items: center; gap: 11px; text-decoration: none; }
-.brand-mark { display: grid; place-items: center; width: 42px; height: 42px; color: var(--ivory); background: var(--forest); border-radius: 12px 12px 12px 3px; font-family: Georgia, serif; font-size: 24px; font-weight: 700; }
-.brand-lockup strong { display: block; color: var(--forest); font-family: Georgia, "Noto Serif Gujarati", serif; font-size: 21px; line-height: 1.1; }
+.brand-mark { display: grid; place-items: center; width: 42px; height: 42px; color: var(--ivory); background: var(--forest); border-radius: 12px 12px 12px 3px; font-family: var(--font-display), serif; font-size: 24px; font-weight: 700; }
+.brand-lockup strong { display: block; color: var(--forest); font-family: var(--font-display), var(--font-devanagari), serif; font-size: 21px; line-height: 1.1; }
 .brand-lockup small { display: block; margin-top: 3px; color: var(--sage-ink); font-size: 11px; letter-spacing: .04em; }
 .home-nav-links { display: flex; align-items: center; gap: clamp(16px, 3vw, 42px); margin-left: auto; }
 .home-nav-links a { color: var(--forest); font-size: 14px; font-weight: 650; text-decoration: none; }
@@ -101,15 +112,15 @@ button, select, a { -webkit-tap-highlight-color: transparent; }
 .account-dock > div strong { color: var(--forest); font-size: 15px; }
 .account-dock a { color: var(--forest); font-weight: 700; }
 .results-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-.results-heading h2 { margin: 0; color: var(--forest); font-family: Georgia, "Noto Serif Gujarati", serif; font-size: 25px; font-weight: 500; }
+.results-heading h2 { margin: 0; color: var(--forest); font-family: var(--font-display), var(--font-devanagari), sans-serif; font-size: 25px; font-weight: 700; }
 .results-heading p { margin: 0; color: var(--sage-ink); font-size: 14px; font-weight: 650; }
 .listing-card { min-width: 0; display: grid; grid-template-columns: 128px minmax(0, 1fr); grid-template-rows: 1fr auto; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; }
 .listing-stamp { min-height: 220px; grid-row: 1 / 3; display: flex; flex-direction: column; justify-content: space-between; padding: 16px 13px; background: var(--forest); color: var(--ivory); }
 .listing-stamp span { font-size: 12px; font-weight: 750; line-height: 1.3; }
-.listing-stamp strong { color: #edbd5d; font-family: Georgia, serif; font-size: 31px; line-height: 1; }
+.listing-stamp strong { color: #edbd5d; font-family: var(--font-display), sans-serif; font-size: 31px; line-height: 1; }
 .listing-stamp small { color: #d7e0d5; font-size: 12px; }
 .listing-content { min-width: 0; padding: 16px 16px 8px; }
-.listing-content h2 { overflow-wrap: anywhere; color: var(--forest); font-family: Georgia, "Noto Serif Gujarati", serif; font-weight: 600; line-height: 1.25; }
+.listing-content h2 { overflow-wrap: anywhere; color: var(--forest); font-family: var(--font-display), var(--font-devanagari), sans-serif; font-weight: 700; line-height: 1.25; }
 .listing-action { grid-column: 2; margin: 0 16px 16px; text-decoration: none; }
 .listing-action:hover { background: var(--forest-soft) !important; }
 .booking-submit-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; }

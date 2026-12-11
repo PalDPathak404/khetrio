@@ -11,10 +11,10 @@ import { Stack, useRouter } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   GUJARAT_LOCATION_PRESETS,
+  computeOwnerAnalytics,
   equipmentCreateSchema,
   formatPaiseToInr,
   rangeBounds,
-  summarizeOwnerEarnings,
   t,
   type Equipment,
 } from '@khetrio/shared';
@@ -191,17 +191,51 @@ export default function OwnerEquipmentScreen() {
             {notice && <Text style={styles.successText}>{notice}</Text>}
 
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>{t(lang, 'earningsTitle')}</Text>
+              <Text style={styles.cardTitle}>{t(lang, 'utilizationTitle')}</Text>
               {(() => {
-                const summary = summarizeOwnerEarnings(items, ownerBookings);
-                return <View style={styles.metricGrid}>
-                  {[
-                    [t(lang, 'completedEarnings'), formatPaiseToInr(summary.completedEarningsPaise)],
-                    [t(lang, 'confirmedUpcomingValue'), formatPaiseToInr(summary.confirmedUpcomingValuePaise)],
-                    [t(lang, 'completedJobs'), String(summary.completedJobs)],
-                    [t(lang, 'activeFleet'), String(summary.activeFleetCount)],
-                  ].map(([label, value]) => <View key={label} style={styles.metric}><Text style={styles.metricLabel}>{label}</Text><Text style={styles.metricValue}>{value}</Text></View>)}
-                </View>;
+                const analytics = computeOwnerAnalytics(items, ownerBookings);
+                const { summary } = analytics;
+                return (
+                  <>
+                    <View style={styles.metricGrid}>
+                      {[
+                        [t(lang, 'completedEarnings'), formatPaiseToInr(summary.completedEarningsPaise)],
+                        [t(lang, 'confirmedUpcomingValue'), formatPaiseToInr(summary.confirmedUpcomingValuePaise)],
+                        [t(lang, 'fleetUtilizationLabel'), `${analytics.fleetUtilizationPercent}%`],
+                        [t(lang, 'bookedHoursLabel'), `${analytics.totalBookedHours} hrs`],
+                      ].map(([label, value]) => (
+                        <View key={label} style={styles.metric}>
+                          <Text style={styles.metricLabel}>{label}</Text>
+                          <Text style={styles.metricValue}>{value}</Text>
+                        </View>
+                      ))}
+                    </View>
+                    {analytics.machineBreakdown.map((m) => (
+                      <View key={`util-${m.equipmentId}`} style={styles.utilRow}>
+                        <Text style={styles.timelineTitle} numberOfLines={1}>
+                          {m.title} · {m.utilizationPercent}%
+                        </Text>
+                        <View style={styles.utilTrack}>
+                          <View
+                            style={[
+                              styles.utilFill,
+                              {
+                                width: `${Math.min(
+                                  100,
+                                  Math.max(m.utilizationPercent > 0 ? 6 : 0, m.utilizationPercent)
+                                )}%`,
+                              },
+                            ]}
+                          />
+                        </View>
+                        <Text style={styles.metricLabel}>
+                          {formatPaiseToInr(m.completedEarningsPaise + m.upcomingEarningsPaise)} ·{' '}
+                          {m.bookedHours} hrs · {m.completedJobs} completed
+                        </Text>
+                      </View>
+                    ))}
+                  </>
+                );
               })()}
             </View>
 
@@ -224,7 +258,7 @@ export default function OwnerEquipmentScreen() {
                       const bounds = rangeBounds(block.time_range);
                       if (bounds && bounds.start < end && bounds.end > start) slots.push({ id: block.id, text: `${block.reason === 'maintenance' ? t(lang, 'blockedMaintenance') : t(lang, 'blockedPersonalUse')} · ${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.start)}–${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(bounds.end)}`, blocked: true });
                     }
-                    return <View key={start.toISOString()} style={styles.timelineDay}><Text style={styles.timelineDate}>{new Intl.DateTimeFormat(lang === 'gu' ? 'gu-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' }).format(start)}</Text>{slots.length ? slots.map((slot) => <Text key={slot.id} style={slot.blocked ? styles.blockedSlot : styles.bookedSlot}>{slot.text}</Text>) : <Text style={styles.openSlot}>{t(lang, 'openWindow')}</Text>}</View>;
+                    return <View key={start.toISOString()} style={styles.timelineDay}><Text style={styles.timelineDate}>{new Intl.DateTimeFormat(lang === 'mr' ? 'mr-IN' : lang === 'hi' ? 'hi-IN' : lang === 'gu' ? 'gu-IN' : 'en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' }).format(start)}</Text>{slots.length ? slots.map((slot) => <Text key={slot.id} style={slot.blocked ? styles.blockedSlot : styles.bookedSlot}>{slot.text}</Text>) : <Text style={styles.openSlot}>{t(lang, 'openWindow')}</Text>}</View>;
                   })}
                 </View>
               ))}
@@ -356,6 +390,18 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     borderRadius: radii.md,
     fontSize: typography.bodyMinPx,
+  },
+  utilRow: { gap: 4, paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.sage200 },
+  utilTrack: {
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: colors.sage200,
+    overflow: 'hidden',
+  },
+  utilFill: {
+    height: '100%',
+    borderRadius: 4,
+    backgroundColor: colors.forest700,
   },
 });
 

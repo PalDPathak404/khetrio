@@ -44,7 +44,7 @@ interface NavItem {
 }
 
 function readCookieLang(): PreferredLanguage {
-  if (typeof document === 'undefined') return 'gu';
+  if (typeof document === 'undefined') return 'en';
   const match = document.cookie
     .split('; ')
     .find((row) => row.startsWith(`${LANGUAGE_COOKIE_NAME}=`));
@@ -292,7 +292,7 @@ export function AppShell({ initialLang, children }: AppShellProps) {
           : t(lang, 'roleFarmer');
 
   const moreMenuLabel =
-    lang === 'gu' ? 'વધુ' : lang === 'hi' ? 'अधिक' : 'More';
+    lang === 'mr' ? 'अधिक' : lang === 'hi' ? 'अधिक' : lang === 'gu' ? 'વધુ' : 'More';
 
   return (
     <div
@@ -658,7 +658,15 @@ export function AppShell({ initialLang, children }: AppShellProps) {
                   style={{ backgroundColor: colors.ivory50, color: colors.forest900 }}
                 >
                   <UserPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{lang === 'gu' ? 'નોંધણી' : lang === 'hi' ? 'साइन अप' : 'Sign Up'}</span>
+                  <span>
+                    {lang === 'mr'
+                      ? 'नोंदणी करा'
+                      : lang === 'hi'
+                        ? 'साइन अप'
+                        : lang === 'gu'
+                          ? 'નોંધણી'
+                          : 'Sign Up'}
+                  </span>
                 </Link>
               </div>
             )}

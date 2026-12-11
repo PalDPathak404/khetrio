@@ -24,6 +24,7 @@ import {
   formatPaiseToInr,
   getAvailabilityPulseStatus,
   getIndiaDateInputValue,
+  getLowestRatePaise,
   parseVoiceDiscoveryQuery,
   t,
   type EquipmentCategory,
@@ -76,6 +77,7 @@ export default function ExploreTabScreen() {
   const [radiusKm, setRadiusKm] = useState<number>(25);
   const [category, setCategory] = useState<EquipmentCategory | null>(null);
   const [workId, setWorkId] = useState<FarmWorkOperation | null>(null);
+  const [maxBudgetInr, setMaxBudgetInr] = useState<number | null>(null);
   const [keywordFilter, setKeywordFilter] = useState('');
 
   // Voice recognition state
@@ -160,7 +162,7 @@ export default function ExploreTabScreen() {
       }
 
       const parsed = parseVoiceDiscoveryQuery(trimmed);
-      if (parsed.matchedTokens.length > 0) {
+      if (parsed.matchedTokens.length > 0 || parsed.maxBudgetInr) {
         if (parsed.locationPresetId) {
           setGpsCoords(null);
           setGpsLabel(null);
@@ -168,19 +170,22 @@ export default function ExploreTabScreen() {
         }
         if (parsed.operation) setWorkId(parsed.operation);
         if (parsed.category) setCategory(parsed.category);
+        if (parsed.maxBudgetInr) setMaxBudgetInr(parsed.maxBudgetInr);
         setKeywordFilter('');
         setVoiceNote(
-          `${t(lang, 'voiceDetectedLabel')}: "${trimmed}"`
+          `${t(lang, 'voiceDetectedLabel')}: "${trimmed}"${parsed.maxBudgetInr ? ` · ≤ ₹${parsed.maxBudgetInr}/hr` : ''}`
         );
       } else {
         // Fallback: filter equipment list & map directly by spoken keyword (brand, model, village)
         setKeywordFilter(trimmed);
         setVoiceNote(
-          lang === 'gu'
-            ? `"${trimmed}" માટે મશીનો ફિલ્ટર કર્યા`
+          lang === 'mr'
+            ? `"${trimmed}" साठी यंत्रे फिल्टर केली`
             : lang === 'hi'
               ? `"${trimmed}" के लिए मशीनें फ़िल्टर की गईं`
-              : `Filtering machinery matching "${trimmed}"`
+              : lang === 'gu'
+                ? `"${trimmed}" માટે મશીનો ફિલ્ટર કર્યા`
+                : `Filtering machinery matching "${trimmed}"`
         );
       }
     },
@@ -193,11 +198,13 @@ export default function ExploreTabScreen() {
     handledFinalRef.current = false;
     latestTranscriptRef.current = '';
     setVoiceNote(
-      lang === 'gu'
-        ? 'સાંભળી રહ્યા છીએ... હવે બોલો'
+      lang === 'mr'
+        ? 'ऐकत आहोत... आता बोला'
         : lang === 'hi'
           ? 'सुन रहे हैं... अब बोलें'
-          : 'Listening... speak now'
+          : lang === 'gu'
+            ? 'સાંભળી રહ્યા છીએ... હવે બોલો'
+            : 'Listening... speak now'
     );
   });
 
@@ -222,11 +229,13 @@ export default function ExploreTabScreen() {
       applyVoiceTranscript(spoken);
     } else if (!spoken && !handledFinalRef.current) {
       setVoiceNote(
-        lang === 'gu'
-          ? 'અવાજ સંભળાયો નહીં — માઈક દબાવીને ફરી બોલો'
+        lang === 'mr'
+          ? 'आवाज ऐकू आला नाही — माईक दाबून पुन्हा बोला'
           : lang === 'hi'
             ? 'आवाज़ नहीं मिली — माइक दबाकर फिर बोलें'
-            : 'No speech detected — tap the mic and speak clearly'
+            : lang === 'gu'
+              ? 'અવાજ સંભળાયો નહીં — માઈક દબાવીને ફરી બોલો'
+              : 'No speech detected — tap the mic and speak clearly'
       );
     }
   });
@@ -235,11 +244,13 @@ export default function ExploreTabScreen() {
     setListening(false);
     if (event.error === 'no-speech') {
       setVoiceNote(
-        lang === 'gu'
-          ? 'અવાજ સંભળાયો નહીં — ફરી પ્રયાસ કરો'
+        lang === 'mr'
+          ? 'आवाज ऐकू आला नाही — पुन्हा प्रयत्न करा'
           : lang === 'hi'
             ? 'आवाज़ नहीं मिली — कृपया फिर बोलें'
-            : 'No speech heard — tap the mic and try again'
+            : lang === 'gu'
+              ? 'અવાજ સંભળાયો નહીં — ફરી પ્રયાસ કરો'
+              : 'No speech heard — tap the mic and try again'
       );
     } else if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
       setVoiceNote(t(lang, 'voiceMicPermission'));
@@ -276,7 +287,8 @@ export default function ExploreTabScreen() {
       }
 
       ExpoSpeechRecognitionModule.start({
-        lang: lang === 'gu' ? 'gu-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN',
+        lang:
+          lang === 'mr' ? 'mr-IN' : lang === 'hi' ? 'hi-IN' : lang === 'gu' ? 'gu-IN' : 'en-IN',
         interimResults: true,
         maxAlternatives: 3,
         continuous: false,
@@ -374,8 +386,13 @@ export default function ExploreTabScreen() {
 
   const visibleResults = useMemo(() => {
     const kw = keywordFilter.trim().toLowerCase();
-    if (!kw) return results;
+    const budgetPaise = maxBudgetInr ? maxBudgetInr * 100 : null;
     return results.filter((item) => {
+      if (budgetPaise !== null) {
+        const rate = item.hourly_rate_paise ?? getLowestRatePaise(item);
+        if (rate > budgetPaise) return false;
+      }
+      if (!kw) return true;
       const haystack = [
         item.title,
         item.brand_model,
@@ -389,7 +406,7 @@ export default function ExploreTabScreen() {
         .toLowerCase();
       return haystack.includes(kw);
     });
-  }, [results, keywordFilter]);
+  }, [results, keywordFilter, maxBudgetInr]);
 
   const handleToggleSave = async (equipmentId: string) => {
     if (!user) {
@@ -659,6 +676,28 @@ export default function ExploreTabScreen() {
           })}
         </ScrollView>
 
+        {/* Smart Budget Ceiling Chips */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.horizontalRow}
+        >
+          {([null, 700, 900, 1200, 1800] as const).map((limit) => {
+            const active = maxBudgetInr === limit;
+            return (
+              <Pressable
+                key={limit ?? 'any'}
+                onPress={() => setMaxBudgetInr(limit)}
+                style={[styles.filterChip, active && styles.filterChipActive]}
+              >
+                <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                  {limit === null ? t(lang, 'anyBudget') : `≤ ₹${limit}/hr`}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
         {!configured && (
           <View style={styles.warningBox}>
             <Text style={styles.warningTitle}>{t(lang, 'supabaseNotConfiguredTitle')}</Text>
@@ -700,6 +739,7 @@ export default function ExploreTabScreen() {
                   setRadiusKm(50);
                   setWorkId(null);
                   setCategory(null);
+                  setMaxBudgetInr(null);
                   setKeywordFilter('');
                   setVoiceText('');
                 }}

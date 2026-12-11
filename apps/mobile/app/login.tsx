@@ -15,6 +15,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
   combineE164Phone,
   DEFAULT_DIAL_CODE,
+  LANGUAGE_LABELS,
   t,
   type PreferredLanguage,
 } from '@khetrio/shared';
@@ -306,16 +307,17 @@ export default function MobileLoginScreen() {
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.langRow}>
-            {(['gu', 'hi', 'en'] as PreferredLanguage[]).map((code) => {
+            {(['en', 'hi', 'mr', 'gu'] as PreferredLanguage[]).map((code) => {
               const active = lang === code;
-              const label = code === 'gu' ? 'ગુજરાતી' : code === 'hi' ? 'हिन्दी' : 'English';
               return (
                 <Pressable
                   key={code}
                   onPress={() => setLang(code)}
                   style={[styles.langChip, active && styles.langChipActive]}
                 >
-                  <Text style={[styles.langText, active && styles.langTextActive]}>{label}</Text>
+                  <Text style={[styles.langText, active && styles.langTextActive]}>
+                    {LANGUAGE_LABELS[code]}
+                  </Text>
                 </Pressable>
               );
             })}

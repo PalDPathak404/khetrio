@@ -11,9 +11,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
   LANGUAGE_LABELS,
+  computeOwnerAnalytics,
   formatPaiseToInr,
   getBookingStatusTranslationKey,
-  summarizeOwnerEarnings,
   t,
   type BookingStatus,
   type BookingWithEquipment,
@@ -25,7 +25,7 @@ import { colors, radii, spacing, touchTargets } from '@khetrio/ui-tokens';
 import { useAuth } from '../../src/context/AuthContext';
 import { getSupabaseClient } from '../../src/lib/supabase';
 
-const LANGUAGES: readonly PreferredLanguage[] = ['gu', 'hi', 'en'];
+const LANGUAGES: readonly PreferredLanguage[] = ['en', 'hi', 'mr', 'gu'];
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -137,7 +137,8 @@ export default function ProfileOwnerTabScreen() {
     else await loadOwnerHub();
   };
 
-  const summary = summarizeOwnerEarnings(ownerItems, ownerBookings);
+  const analytics = computeOwnerAnalytics(ownerItems, ownerBookings);
+  const summary = analytics.summary;
 
   const displayName =
     profile?.full_name ||
@@ -336,7 +337,7 @@ export default function ProfileOwnerTabScreen() {
         {/* Owner Hub sections — strictly visible only for Owner / Admin accounts */}
         {user && isOwnerOrAdmin && (
           <>
-            <Text style={styles.sectionTitle}>{t(lang, 'earningsTitle')}</Text>
+            <Text style={styles.sectionTitle}>{t(lang, 'utilizationTitle')}</Text>
             <View style={styles.statsGrid}>
               <View style={styles.statBox}>
                 <Text style={styles.captionText}>{t(lang, 'completedEarnings')}</Text>
@@ -351,14 +352,49 @@ export default function ProfileOwnerTabScreen() {
                 </Text>
               </View>
               <View style={styles.statBox}>
-                <Text style={styles.captionText}>{t(lang, 'completedJobs')}</Text>
-                <Text style={styles.statValue}>{summary.completedJobs}</Text>
+                <Text style={styles.captionText}>{t(lang, 'fleetUtilizationLabel')}</Text>
+                <Text style={styles.statValue}>{analytics.fleetUtilizationPercent}%</Text>
+                <Text style={styles.captionText}>{analytics.totalBookedHours} hrs booked</Text>
               </View>
               <View style={styles.statBox}>
-                <Text style={styles.captionText}>{t(lang, 'activeFleet')}</Text>
-                <Text style={styles.statValue}>{summary.activeFleetCount}</Text>
+                <Text style={styles.captionText}>{t(lang, 'avgBookingValueLabel')}</Text>
+                <Text style={styles.statValue}>
+                  {formatPaiseToInr(analytics.averageBookingValuePaise)}
+                </Text>
+                <Text style={styles.captionText}>
+                  {summary.completedJobs} jobs · {analytics.acceptanceRatePercent}% accepted
+                </Text>
               </View>
             </View>
+
+            {analytics.machineBreakdown.length > 0 && (
+              <View style={styles.card}>
+                <Text style={styles.cardTitle}>{t(lang, 'machineBreakdownTitle')}</Text>
+                {analytics.machineBreakdown.map((m) => (
+                  <View key={m.equipmentId} style={styles.utilRow}>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.utilTitle} numberOfLines={1}>
+                        {m.title}
+                      </Text>
+                      <Text style={styles.utilAmount}>
+                        {formatPaiseToInr(m.completedEarningsPaise + m.upcomingEarningsPaise)}
+                      </Text>
+                    </View>
+                    <View style={styles.utilTrack}>
+                      <View
+                        style={[
+                          styles.utilFill,
+                          { width: `${Math.min(100, Math.max(m.utilizationPercent > 0 ? 6 : 0, m.utilizationPercent))}%` },
+                        ]}
+                      />
+                    </View>
+                    <Text style={styles.captionText}>
+                      {m.utilizationPercent}% utilized · {m.bookedHours} hrs · {m.completedJobs} completed
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
 
             {/* Fleet & Confirm Available Now */}
             <View style={styles.rowBetween}>
@@ -694,4 +730,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
   dangerButtonText: { color: colors.statusDanger, fontSize: 15, fontWeight: '700' },
+  utilRow: { gap: 4, paddingTop: 6, borderTopWidth: 1, borderTopColor: colors.sage200 },
+  utilTitle: { flex: 1, color: colors.forest900, fontSize: 14, fontWeight: '700' },
+  utilAmount: {
+    color: colors.forest700,
+    fontSize: 14,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  utilTrack: {
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: colors.sage200,
+    overflow: 'hidden',
+  },
+  utilFill: {
+    height: '100%',
+    borderRadius: 4,
+    backgroundColor: colors.forest700,
+  },
 });

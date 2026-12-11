@@ -28,7 +28,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
-  const [lang, setLang] = useState<PreferredLanguage>('gu');
+  const [lang, setLang] = useState<PreferredLanguage>('en');
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [privateContact, setPrivateContact] = useState<PrivateContact | null>(null);
@@ -45,7 +45,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (profileData) {
       const typedProfile = profileData as Profile;
       setProfile(typedProfile);
-      setLang(typedProfile.preferred_language);
     } else {
       setProfile(null);
     }

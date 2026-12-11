@@ -25,7 +25,7 @@ import { createClient } from '@/lib/supabase/client';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
 
 function readCookieLang(): PreferredLanguage {
-  if (typeof document === 'undefined') return 'gu';
+  if (typeof document === 'undefined') return 'en';
   const match = document.cookie
     .split('; ')
     .find((row) => row.startsWith(`${LANGUAGE_COOKIE_NAME}=`));
@@ -38,7 +38,7 @@ export default function BookEquipmentPage() {
   const equipmentId = params.id;
   const configured = isSupabaseConfigured();
 
-  const [lang, setLang] = useState<PreferredLanguage>('gu');
+  const [lang, setLang] = useState<PreferredLanguage>('en');
   const [equipment, setEquipment] = useState<Equipment | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [farmerId, setFarmerId] = useState<string | null>(null);

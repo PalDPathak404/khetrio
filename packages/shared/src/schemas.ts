@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const userRoleSchema = z.enum(['farmer', 'owner', 'coordinator', 'admin']);
 export const selfSelectableRoleSchema = z.enum(['farmer', 'owner']);
-export const preferredLanguageSchema = z.enum(['gu', 'hi', 'en']);
+export const preferredLanguageSchema = z.enum(['en', 'hi', 'mr', 'gu']);
 
 export const equipmentCategorySchema = z.enum([
   'tractor',
@@ -37,7 +37,7 @@ export const profileOnboardingSchema = z.object({
   village: z.string().trim().min(2).max(120),
   taluka: z.string().trim().min(2).max(120),
   district: z.string().trim().min(2).max(120),
-  preferred_language: preferredLanguageSchema.default('gu'),
+  preferred_language: preferredLanguageSchema.default('en'),
   phone_e164: z.string().regex(/^\+[1-9][0-9]{7,14}$/, 'Valid E.164 phone number required'),
   whatsapp_e164: z
     .string()

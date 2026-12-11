@@ -12,11 +12,12 @@ export * from './owner-dashboard';
 export * from './fair-rate';
 export * from './reliability';
 export * from './phone';
+export * from './recommendations';
 
 export const KHETRIO_APP_META = {
   name: 'Khetrio',
   tagline: 'Machinery when your farm needs it.',
-  supportedLanguages: ['gu', 'hi', 'en'] as const satisfies readonly PreferredLanguage[],
+  supportedLanguages: ['en', 'hi', 'mr', 'gu'] as const satisfies readonly PreferredLanguage[],
   version: '0.1.0',
 } as const;
 

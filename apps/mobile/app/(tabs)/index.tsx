@@ -36,9 +36,10 @@ const HERO_IMAGE = require('../../assets/images/home-hero.jpg');
 const BRAND_ICON = require('../../assets/images/icon.png');
 
 const LANGUAGES: readonly { code: PreferredLanguage; short: string }[] = [
-  { code: 'gu', short: 'ગુજ' },
-  { code: 'hi', short: 'हिं' },
   { code: 'en', short: 'EN' },
+  { code: 'hi', short: 'हिं' },
+  { code: 'mr', short: 'मर' },
+  { code: 'gu', short: 'ગુજ' },
 ];
 
 const WORK_ICONS: Record<FarmWorkOperation, keyof typeof Ionicons.glyphMap> = {
@@ -151,20 +152,38 @@ export default function HomeTabScreen() {
     (user?.email ? user.email.split('@')[0] : null);
 
   const greetingText =
-    lang === 'gu'
+    lang === 'mr'
       ? firstName
-        ? `નમસ્તે, ${firstName}`
-        : 'નમસ્તે ખેડૂત મિત્ર'
+        ? `नमस्कार, ${firstName}`
+        : 'नमस्कार शेतकरी मित्र'
       : lang === 'hi'
         ? firstName
           ? `नमस्ते, ${firstName}`
           : 'नमस्ते किसान मित्र'
-        : firstName
-          ? `Namaste, ${firstName}`
-          : 'Welcome to Khetrio';
+        : lang === 'gu'
+          ? firstName
+            ? `નમસ્તે, ${firstName}`
+            : 'નમસ્તે ખેડૂત મિત્ર'
+          : firstName
+            ? `Namaste, ${firstName}`
+            : 'Welcome to Khetrio';
 
-  const seeAllLabel = lang === 'gu' ? 'બધું જુઓ' : lang === 'hi' ? 'सभी देखें' : 'See all';
-  const liveMapLabel = lang === 'gu' ? 'નજીકનો નકશો' : lang === 'hi' ? 'नज़दीकी मैप' : 'Nearby Map';
+  const seeAllLabel =
+    lang === 'mr'
+      ? 'सर्व पहा'
+      : lang === 'hi'
+        ? 'सभी देखें'
+        : lang === 'gu'
+          ? 'બધું જુઓ'
+          : 'See all';
+  const liveMapLabel =
+    lang === 'mr'
+      ? 'जवळचा नकाशा'
+      : lang === 'hi'
+        ? 'नज़दीकी मैप'
+        : lang === 'gu'
+          ? 'નજીકનો નકશો'
+          : 'Nearby Map';
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -327,11 +346,13 @@ export default function HomeTabScreen() {
           <View style={styles.sectionBlock}>
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle} numberOfLines={1}>
-                {lang === 'gu'
-                  ? 'નજીક ઉપલબ્ધ મશીનો'
+                {lang === 'mr'
+                  ? 'जवळ उपलब्ध यंत्रे'
                   : lang === 'hi'
                     ? 'नज़दीकी उपलब्ध मशीनें'
-                    : 'Available Near You'}
+                    : lang === 'gu'
+                      ? 'નજીક ઉપલબ્ધ મશીનો'
+                      : 'Available Near You'}
               </Text>
               <Pressable
                 onPress={() => router.push('/(tabs)/explore?view=map')}
@@ -476,14 +497,14 @@ const styles = StyleSheet.create({
     borderColor: colors.sage200,
   },
   langBtn: {
-    minHeight: 36,
-    paddingHorizontal: 10,
+    minHeight: 34,
+    paddingHorizontal: 8,
     borderRadius: 8,
     justifyContent: 'center',
     alignItems: 'center',
   },
   langBtnActive: { backgroundColor: colors.forest900 },
-  langBtnText: { color: colors.forest900, fontSize: 13, fontWeight: '700' },
+  langBtnText: { color: colors.forest900, fontSize: 12, fontWeight: '700' },
   langBtnTextActive: { color: colors.ivory50 },
   heroCard: {
     borderRadius: 22,
@@ -525,12 +546,13 @@ const styles = StyleSheet.create({
   roleSwitchText: { color: colors.ivory50, fontSize: 12, fontWeight: '700' },
   heroTitle: {
     color: colors.ivory50,
-    fontSize: 28,
+    fontSize: 30,
     fontWeight: '800',
-    lineHeight: 34,
+    letterSpacing: -0.6,
+    lineHeight: 35,
   },
   heroSubtitle: {
-    color: 'rgba(251, 249, 244, 0.88)',
+    color: 'rgba(251, 249, 244, 0.9)',
     fontSize: 15,
     lineHeight: 22,
   },

@@ -19,7 +19,7 @@ import { createClient } from '@/lib/supabase/client';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
 
 function readCookieLang(): PreferredLanguage {
-  if (typeof document === 'undefined') return 'gu';
+  if (typeof document === 'undefined') return 'en';
   const match = document.cookie
     .split('; ')
     .find((row) => row.startsWith(`${LANGUAGE_COOKIE_NAME}=`));
@@ -35,7 +35,7 @@ export default function OnboardingPage() {
   const router = useRouter();
   const configured = isSupabaseConfigured();
 
-  const [lang, setLang] = useState<PreferredLanguage>('gu');
+  const [lang, setLang] = useState<PreferredLanguage>('en');
   const [nextPath, setNextPath] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
@@ -101,7 +101,12 @@ export default function OnboardingPage() {
         setVillage(profile.village ?? '');
         setTaluka(profile.taluka ?? '');
         setDistrict(profile.district ?? 'Rajkot');
-        setLang(normalizeLanguage(profile.preferred_language));
+        const hasCookie =
+          typeof document !== 'undefined' &&
+          document.cookie.split('; ').some((row) => row.startsWith(`${LANGUAGE_COOKIE_NAME}=`));
+        if (!hasCookie && profile.preferred_language) {
+          setLang(normalizeLanguage(profile.preferred_language));
+        }
       } else {
         const meta = user.user_metadata as Record<string, unknown> | undefined;
         const metaName =
@@ -190,7 +195,7 @@ export default function OnboardingPage() {
 
     setBusy(true);
 
-    const { error: profileError } = await supabase.from('profiles').upsert({
+    const basePayload = {
       id: userId,
       role: privilegedRole ?? parsed.data.role,
       full_name: parsed.data.full_name,
@@ -198,7 +203,19 @@ export default function OnboardingPage() {
       taluka: parsed.data.taluka,
       district: parsed.data.district,
       preferred_language: parsed.data.preferred_language,
-    });
+    };
+
+    let { error: profileError } = await supabase.from('profiles').upsert(basePayload);
+
+    // If migration 0012 (adding 'mr' to preferred_lang enum) has not been run yet,
+    // gracefully store 'en' in DB while keeping 'mr' active in the browser cookie.
+    if (profileError && parsed.data.preferred_language === 'mr') {
+      const retry = await supabase.from('profiles').upsert({
+        ...basePayload,
+        preferred_language: 'en',
+      });
+      profileError = retry.error;
+    }
 
     if (profileError) {
       setBusy(false);

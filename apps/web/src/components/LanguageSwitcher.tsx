@@ -7,11 +7,12 @@ import { colors } from '@khetrio/ui-tokens';
 import { useRouter } from 'next/navigation';
 import { LANGUAGE_COOKIE_NAME } from '@/lib/language';
 
-const LANGUAGES: readonly PreferredLanguage[] = ['gu', 'hi', 'en'];
+const LANGUAGES: readonly PreferredLanguage[] = ['en', 'hi', 'mr', 'gu'];
 const SHORT_LABELS: Record<PreferredLanguage, string> = {
-  gu: 'ગુ',
-  hi: 'हि',
   en: 'EN',
+  hi: 'हि',
+  mr: 'मर',
+  gu: 'ગુ',
 };
 
 export const LANGUAGE_CHANGE_EVENT = 'khetrio:lang-change';

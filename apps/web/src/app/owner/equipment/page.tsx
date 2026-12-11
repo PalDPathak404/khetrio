@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import Link from 'next/link';
 import {
+  BarChart3,
   Calendar,
   Camera,
   CheckCircle2,
+  Clock,
   IndianRupee,
   PauseCircle,
   PlayCircle,
@@ -13,13 +15,14 @@ import {
   RefreshCw,
   ShieldAlert,
   Tractor,
+  TrendingUp,
 } from 'lucide-react';
 import {
   GUJARAT_LOCATION_PRESETS,
+  computeOwnerAnalytics,
   equipmentCreateSchema,
   formatPaiseToInr,
   rangeBounds,
-  summarizeOwnerEarnings,
   t,
   type BlockReason,
   type BookingStatus,
@@ -39,7 +42,7 @@ const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 function readCookieLang(): PreferredLanguage {
-  if (typeof document === 'undefined') return 'gu';
+  if (typeof document === 'undefined') return 'en';
   const match = document.cookie
     .split('; ')
     .find((row) => row.startsWith(`${LANGUAGE_COOKIE_NAME}=`));
@@ -48,7 +51,7 @@ function readCookieLang(): PreferredLanguage {
 
 export default function OwnerEquipmentPage() {
   const configured = isSupabaseConfigured();
-  const [lang, setLang] = useState<PreferredLanguage>('gu');
+  const [lang, setLang] = useState<PreferredLanguage>('en');
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
   const [role, setRole] = useState<UserRole | null>(null);
@@ -457,40 +460,200 @@ export default function OwnerEquipmentPage() {
               </p>
             )}
 
-            {/* Earnings Summary */}
+            {/* Earnings & Equipment Utilization Analytics */}
             <section aria-labelledby="owner-earnings-heading" className="space-y-4">
-              <h2
-                id="owner-earnings-heading"
-                className="inline-flex items-center gap-2 text-xl font-bold"
-              >
-                <IndianRupee className="w-5 h-5" style={{ color: colors.forest700 }} aria-hidden="true" />
-                <span>{t(lang, 'earningsTitle')}</span>
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2
+                  id="owner-earnings-heading"
+                  className="inline-flex items-center gap-2 text-xl font-bold"
+                  style={{ color: colors.forest900 }}
+                >
+                  <BarChart3 className="w-5 h-5" style={{ color: colors.forest700 }} aria-hidden="true" />
+                  <span>{t(lang, 'utilizationTitle')}</span>
+                </h2>
+                <span className="text-xs font-mono uppercase tracking-wider" style={{ color: colors.sage600 }}>
+                  Live Fleet Telemetry
+                </span>
+              </div>
+
               {(() => {
-                const summary = summarizeOwnerEarnings(items, ownerBookings);
-                const stats = [
-                  [t(lang, 'completedEarnings'), formatPaiseToInr(summary.completedEarningsPaise)],
-                  [
-                    t(lang, 'confirmedUpcomingValue'),
-                    formatPaiseToInr(summary.confirmedUpcomingValuePaise),
-                  ],
-                  [t(lang, 'completedJobs'), String(summary.completedJobs)],
-                  [t(lang, 'activeFleet'), String(summary.activeFleetCount)],
-                ];
+                const analytics = computeOwnerAnalytics(items, ownerBookings);
+                const maxMonthlyPaise = Math.max(
+                  1,
+                  ...analytics.monthlyTrend.map((m) => m.earnedPaise + m.upcomingPaise)
+                );
+
                 return (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 tabular-nums">
-                    {stats.map(([label, value]) => (
+                  <div className="space-y-4">
+                    {/* 4 Executive KPI Cards */}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 tabular-nums">
                       <article
-                        key={label}
+                        className="rounded-xl border p-4"
+                        style={{ backgroundColor: colors.forest900, borderColor: colors.forest700, color: colors.ivory50 }}
+                      >
+                        <p className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5" style={{ color: colors.sage200 }}>
+                          <IndianRupee className="w-3.5 h-3.5" style={{ color: colors.gold500 }} aria-hidden="true" />
+                          <span>{t(lang, 'completedEarnings')}</span>
+                        </p>
+                        <p className="mt-1.5 text-2xl font-bold" style={{ color: colors.gold100 }}>
+                          {formatPaiseToInr(analytics.summary.completedEarningsPaise)}
+                        </p>
+                        <p className="mt-1 text-xs" style={{ color: colors.sage200 }}>
+                          {analytics.summary.completedJobs} {t(lang, 'completedJobs').toLowerCase()}
+                        </p>
+                      </article>
+
+                      <article
                         className="rounded-xl border p-4"
                         style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
                       >
-                        <p className="text-sm font-medium" style={{ color: colors.sage600 }}>
-                          {label}
+                        <p className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5" style={{ color: colors.sage600 }}>
+                          <TrendingUp className="w-3.5 h-3.5" style={{ color: colors.forest700 }} aria-hidden="true" />
+                          <span>{t(lang, 'confirmedUpcomingValue')}</span>
                         </p>
-                        <p className="mt-1 text-2xl font-bold">{value}</p>
+                        <p className="mt-1.5 text-2xl font-bold" style={{ color: colors.forest900 }}>
+                          {formatPaiseToInr(analytics.summary.confirmedUpcomingValuePaise)}
+                        </p>
+                        <p className="mt-1 text-xs" style={{ color: colors.sage600 }}>
+                          {t(lang, 'avgBookingValueLabel')}: {formatPaiseToInr(analytics.averageBookingValuePaise)}
+                        </p>
                       </article>
-                    ))}
+
+                      <article
+                        className="rounded-xl border p-4"
+                        style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+                      >
+                        <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: colors.sage600 }}>
+                          {t(lang, 'fleetUtilizationLabel')}
+                        </p>
+                        <p className="mt-1.5 text-2xl font-bold" style={{ color: colors.forest900 }}>
+                          {analytics.fleetUtilizationPercent}%
+                        </p>
+                        <div className="mt-2 h-2 w-full rounded-full overflow-hidden" style={{ backgroundColor: colors.sage200 }}>
+                          <div
+                            className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${Math.min(100, analytics.fleetUtilizationPercent)}%`,
+                              backgroundColor:
+                                analytics.fleetUtilizationPercent >= 40 ? colors.statusSuccess : colors.gold500,
+                            }}
+                          />
+                        </div>
+                      </article>
+
+                      <article
+                        className="rounded-xl border p-4"
+                        style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+                      >
+                        <p className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5" style={{ color: colors.sage600 }}>
+                          <Clock className="w-3.5 h-3.5" style={{ color: colors.forest700 }} aria-hidden="true" />
+                          <span>{t(lang, 'bookedHoursLabel')}</span>
+                        </p>
+                        <p className="mt-1.5 text-2xl font-bold" style={{ color: colors.forest900 }}>
+                          {analytics.totalBookedHours} hrs
+                        </p>
+                        <p className="mt-1 text-xs" style={{ color: colors.sage600 }}>
+                          {analytics.summary.activeFleetCount} {t(lang, 'activeFleet').toLowerCase()} · {analytics.acceptanceRatePercent}% acceptance
+                        </p>
+                      </article>
+                    </div>
+
+                    {/* 6-Month Revenue Trend + Per-Machine Utilization Grid */}
+                    <div className="grid gap-4 lg:grid-cols-2">
+                      {/* 6-Month Earnings Trend Chart */}
+                      <div
+                        className="rounded-xl border p-5 space-y-4"
+                        style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+                      >
+                        <div className="flex items-baseline justify-between gap-2">
+                          <h3 className="text-base font-bold" style={{ color: colors.forest900 }}>
+                            {t(lang, 'monthlyEarningsTrend')}
+                          </h3>
+                          <span className="text-xs font-semibold" style={{ color: colors.sage600 }}>
+                            Earned + Confirmed
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-6 gap-2 items-end h-40 pt-4 tabular-nums">
+                          {analytics.monthlyTrend.map((bucket) => {
+                            const total = bucket.earnedPaise + bucket.upcomingPaise;
+                            const heightPct = total > 0 ? Math.max(12, Math.round((total / maxMonthlyPaise) * 100)) : 6;
+                            return (
+                              <div key={bucket.monthKey} className="flex flex-col items-center justify-end h-full gap-1.5">
+                                <span className="text-[11px] font-bold" style={{ color: colors.forest900 }}>
+                                  {total > 0 ? formatPaiseToInr(total) : '₹0'}
+                                </span>
+                                <div className="w-full max-w-[40px] flex-1 flex items-end">
+                                  <div
+                                    className="w-full rounded-t-md transition-all"
+                                    style={{
+                                      height: `${heightPct}%`,
+                                      backgroundColor:
+                                        bucket.earnedPaise > 0
+                                          ? colors.forest700
+                                          : bucket.upcomingPaise > 0
+                                            ? colors.gold500
+                                            : colors.sage200,
+                                    }}
+                                    title={`${bucket.monthLabel}: ${formatPaiseToInr(total)} (${bucket.bookingsCount} jobs)`}
+                                  />
+                                </div>
+                                <span className="text-xs font-semibold" style={{ color: colors.sage600 }}>
+                                  {bucket.monthLabel}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Per-Machine Utilization Breakdown */}
+                      <div
+                        className="rounded-xl border p-5 space-y-3"
+                        style={{ backgroundColor: colors.ivory100, borderColor: colors.sage200 }}
+                      >
+                        <h3 className="text-base font-bold" style={{ color: colors.forest900 }}>
+                          {t(lang, 'machineBreakdownTitle')}
+                        </h3>
+
+                        {analytics.machineBreakdown.length === 0 ? (
+                          <p className="text-sm py-4" style={{ color: colors.sage600 }}>
+                            {t(lang, 'noOwnerEquipment')}
+                          </p>
+                        ) : (
+                          <div className="space-y-3 tabular-nums">
+                            {analytics.machineBreakdown.map((m) => (
+                              <div key={m.equipmentId} className="space-y-1.5">
+                                <div className="flex items-baseline justify-between gap-2 text-sm">
+                                  <span className="font-bold truncate" style={{ color: colors.forest900 }}>
+                                    {m.title}
+                                  </span>
+                                  <span className="font-bold shrink-0" style={{ color: colors.forest700 }}>
+                                    {formatPaiseToInr(m.completedEarningsPaise + m.upcomingEarningsPaise)}
+                                  </span>
+                                </div>
+                                <div className="h-2 w-full rounded-full overflow-hidden" style={{ backgroundColor: colors.sage200 }}>
+                                  <div
+                                    className="h-full rounded-full"
+                                    style={{
+                                      width: `${Math.max(m.utilizationPercent > 0 ? 6 : 0, m.utilizationPercent)}%`,
+                                      backgroundColor:
+                                        m.utilizationPercent >= 35 ? colors.forest700 : colors.gold500,
+                                    }}
+                                  />
+                                </div>
+                                <div className="flex items-center justify-between text-xs font-medium" style={{ color: colors.sage600 }}>
+                                  <span>
+                                    {m.utilizationPercent}% utilized · {m.bookedHours} hrs · {m.completedJobs} completed
+                                  </span>
+                                  <span>{m.isActive ? 'Active' : 'Paused'}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 );
               })()}
@@ -568,7 +731,13 @@ export default function OwnerEquipmentPage() {
                         >
                           <p className="font-semibold">
                             {new Intl.DateTimeFormat(
-                              lang === 'gu' ? 'gu-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN',
+                              lang === 'mr'
+                                ? 'mr-IN'
+                                : lang === 'hi'
+                                  ? 'hi-IN'
+                                  : lang === 'gu'
+                                    ? 'gu-IN'
+                                    : 'en-IN',
                               {
                                 timeZone: 'Asia/Kolkata',
                                 weekday: 'short',
