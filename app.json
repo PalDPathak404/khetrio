@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "extra": {
+      "eas": {
+        "projectId": "9cfd7ef1-9d80-4308-9e1b-d866615f6465"
+      }
+    },
+    "android": {
+      "package": "com.paldpathak404.khetrio"
+    }
+  }
+}
